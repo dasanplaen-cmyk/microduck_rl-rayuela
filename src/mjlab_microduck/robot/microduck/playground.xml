@@ -1,0 +1,166 @@
+<mujoco model="playground">
+    <!-- Scenery around the hopscotch board: a toy-sized school playground (the
+         duck is 25 cm tall). Primitives and builtin textures only, no files.
+
+         Three rules keep the game working, checked by tests/test_playground.py:
+         1. Nothing that collides comes nearer to the kick line than |y| = 0.75
+            before x = 4: the kick tables in board_geometry.py were measured
+            with the ball rolling free up to 3.7 m.
+         2. Nothing tall stands between angled_cam (y = -0.9) and the board.
+         3. No fiducial colours (pure red / green / blue / magenta), which
+            vision_node calibrates from.
+
+         "prop" geoms stop the duck and the ball; "deco" geoms are visual. -->
+    <default>
+        <default class="prop">
+            <geom contype="1" conaffinity="1" friction="0.6 0.005 0.0001"/>
+        </default>
+        <default class="deco">
+            <geom contype="0" conaffinity="0" group="2" mass="0"/>
+        </default>
+    </default>
+
+    <asset>
+        <texture type="skybox" builtin="gradient" rgb1="0.45 0.70 0.93" rgb2="0.93 0.97 1.0"
+                 width="512" height="3072"/>
+        <texture name="grass" type="2d" builtin="flat" mark="random" random="0.35"
+                 rgb1="0.42 0.56 0.33" rgb2="0.42 0.56 0.33" markrgb="0.50 0.64 0.39"
+                 width="512" height="512"/>
+        <texture name="rubber" type="2d" builtin="flat" mark="random" random="0.12"
+                 rgb1="0.44 0.53 0.60" rgb2="0.44 0.53 0.60" markrgb="0.58 0.66 0.72"
+                 width="512" height="512"/>
+        <texture name="sand" type="2d" builtin="flat" mark="random" random="0.25"
+                 rgb1="0.87 0.79 0.62" rgb2="0.87 0.79 0.62" markrgb="0.80 0.71 0.54"
+                 width="256" height="256"/>
+        <material name="grass" texture="grass" texuniform="true" texrepeat="2 2" reflectance="0" specular="0"/>
+        <material name="rubber" texture="rubber" texuniform="true" texrepeat="3 3" reflectance="0" specular="0"/>
+        <material name="sand" texture="sand" texuniform="true" texrepeat="4 4" reflectance="0" specular="0"/>
+        <material name="play_yellow" rgba="0.97 0.80 0.25 1" specular="0.3" shininess="0.4"/>
+        <material name="play_teal" rgba="0.16 0.62 0.62 1" specular="0.3" shininess="0.4"/>
+        <material name="play_coral" rgba="0.90 0.42 0.38 1" specular="0.3" shininess="0.4"/>
+        <material name="play_purple" rgba="0.56 0.42 0.74 1" specular="0.3" shininess="0.4"/>
+        <material name="play_white" rgba="0.95 0.95 0.93 1" specular="0.2" shininess="0.3"/>
+        <material name="wood" rgba="0.66 0.50 0.36 1" specular="0.1" shininess="0.1"/>
+        <material name="metal" rgba="0.62 0.65 0.68 1" specular="0.6" shininess="0.7"/>
+        <material name="leaves" rgba="0.33 0.55 0.33 1" specular="0" shininess="0"/>
+        <material name="leaves_light" rgba="0.47 0.66 0.40 1" specular="0" shininess="0"/>
+    </asset>
+
+    <worldbody>
+        <!-- Sun, slightly off vertical so everything casts a short shadow. -->
+        <light name="sun" pos="1.4 -0.8 5" dir="-0.12 0.22 -1" directional="true"
+               diffuse="0.40 0.39 0.37" specular="0.1 0.1 0.1" castshadow="true"/>
+
+        <!-- Soft play surface around the board, with a kerb drawn on it. -->
+        <geom class="deco" name="play_area_kerb" type="box" size="2.55 1.32 0.0002" pos="1.55 0 0.0002" material="play_white"/>
+        <geom class="deco" name="play_area" type="box" size="2.52 1.29 0.0003" pos="1.55 0 0.0003" material="rubber"/>
+
+        <!-- Fence. Closes the yard so a wild kick does not roll away for ever. -->
+        <geom class="prop" name="fence_far" type="box" size="0.012 2.25 0.02" pos="4.75 0 0.20" material="play_white"/>
+        <geom class="prop" name="fence_back" type="box" size="0.012 2.25 0.02" pos="-1.75 0 0.20" material="play_white"/>
+        <geom class="prop" name="fence_left" type="box" size="3.25 0.012 0.02" pos="1.5 2.25 0.20" material="play_white"/>
+        <geom class="prop" name="fence_right" type="box" size="3.25 0.012 0.02" pos="1.5 -2.25 0.20" material="play_white"/>
+        <geom class="prop" name="fence_far_low" type="box" size="0.012 2.25 0.02" pos="4.75 0 0.06" material="play_white"/>
+        <geom class="prop" name="fence_back_low" type="box" size="0.012 2.25 0.02" pos="-1.75 0 0.06" material="play_white"/>
+        <geom class="prop" name="fence_left_low" type="box" size="3.25 0.012 0.02" pos="1.5 2.25 0.06" material="play_white"/>
+        <geom class="prop" name="fence_right_low" type="box" size="3.25 0.012 0.02" pos="1.5 -2.25 0.06" material="play_white"/>
+        <replicate count="26" offset="0.26 0 0" sep="_">
+            <geom class="deco" name="picket_left" type="box" size="0.022 0.008 0.14" pos="-1.75 2.23 0.14" material="play_yellow"/>
+            <geom class="deco" name="picket_right" type="box" size="0.022 0.008 0.14" pos="-1.75 -2.23 0.14" material="play_yellow"/>
+        </replicate>
+        <replicate count="18" offset="0 0.26 0" sep="_">
+            <geom class="deco" name="picket_far" type="box" size="0.008 0.022 0.14" pos="4.73 -2.21 0.14" material="play_teal"/>
+            <geom class="deco" name="picket_back" type="box" size="0.008 0.022 0.14" pos="-1.73 -2.21 0.14" material="play_teal"/>
+        </replicate>
+
+        <!-- Goal behind the sky square: the hardest kicks end up in it. -->
+        <body name="goal" pos="4.05 0 0">
+            <geom class="prop" name="goal_post_left" type="capsule" size="0.018" fromto="0 0.60 0 0 0.60 0.42" material="play_white"/>
+            <geom class="prop" name="goal_post_right" type="capsule" size="0.018" fromto="0 -0.60 0 0 -0.60 0.42" material="play_white"/>
+            <geom class="prop" name="goal_bar" type="capsule" size="0.018" fromto="0 -0.60 0.42 0 0.60 0.42" material="play_white"/>
+            <geom class="prop" name="goal_net_back" type="box" size="0.004 0.60 0.20" pos="0.34 0 0.20" rgba="0.95 0.95 0.95 0.25"/>
+            <geom class="prop" name="goal_net_left" type="box" size="0.17 0.004 0.20" pos="0.17 0.60 0.20" rgba="0.95 0.95 0.95 0.25"/>
+            <geom class="prop" name="goal_net_right" type="box" size="0.17 0.004 0.20" pos="0.17 -0.60 0.20" rgba="0.95 0.95 0.95 0.25"/>
+        </body>
+
+        <!-- Swing set -->
+        <body name="swing_set" pos="0.35 1.72 0">
+            <geom class="prop" name="swing_leg_1" type="capsule" size="0.016" fromto="-0.42 -0.20 0 -0.36 0 0.62" material="play_teal"/>
+            <geom class="prop" name="swing_leg_2" type="capsule" size="0.016" fromto="-0.42 0.20 0 -0.36 0 0.62" material="play_teal"/>
+            <geom class="prop" name="swing_leg_3" type="capsule" size="0.016" fromto="0.42 -0.20 0 0.36 0 0.62" material="play_teal"/>
+            <geom class="prop" name="swing_leg_4" type="capsule" size="0.016" fromto="0.42 0.20 0 0.36 0 0.62" material="play_teal"/>
+            <geom class="deco" name="swing_bar" type="capsule" size="0.016" fromto="-0.38 0 0.62 0.38 0 0.62" material="play_yellow"/>
+            <geom class="deco" name="swing_rope_1" type="capsule" size="0.004" fromto="-0.26 0 0.61 -0.26 0.07 0.16" material="metal"/>
+            <geom class="deco" name="swing_rope_2" type="capsule" size="0.004" fromto="-0.09 0 0.61 -0.09 0.07 0.16" material="metal"/>
+            <geom class="deco" name="swing_seat_1" type="box" size="0.10 0.045 0.008" pos="-0.175 0.07 0.155" material="play_coral"/>
+            <geom class="deco" name="swing_rope_3" type="capsule" size="0.004" fromto="0.09 0 0.61 0.09 -0.05 0.16" material="metal"/>
+            <geom class="deco" name="swing_rope_4" type="capsule" size="0.004" fromto="0.26 0 0.61 0.26 -0.05 0.16" material="metal"/>
+            <geom class="deco" name="swing_seat_2" type="box" size="0.10 0.045 0.008" pos="0.175 -0.05 0.155" material="play_purple"/>
+        </body>
+
+        <!-- Slide: tower with a roof, ladder and chute -->
+        <body name="slide" pos="2.10 1.70 0">
+            <geom class="prop" name="slide_post_1" type="capsule" size="0.016" fromto="-0.15 -0.15 0 -0.15 -0.15 0.74" material="play_purple"/>
+            <geom class="prop" name="slide_post_2" type="capsule" size="0.016" fromto="-0.15 0.15 0 -0.15 0.15 0.74" material="play_purple"/>
+            <geom class="prop" name="slide_post_3" type="capsule" size="0.016" fromto="0.15 -0.15 0 0.15 -0.15 0.74" material="play_purple"/>
+            <geom class="prop" name="slide_post_4" type="capsule" size="0.016" fromto="0.15 0.15 0 0.15 0.15 0.74" material="play_purple"/>
+            <geom class="deco" name="slide_deck" type="box" size="0.17 0.17 0.012" pos="0 0 0.40" material="wood"/>
+            <geom class="deco" name="slide_roof_1" type="box" size="0.21 0.145 0.010" pos="0 -0.105 0.82" euler="0.70 0 0" material="play_coral"/>
+            <geom class="deco" name="slide_roof_2" type="box" size="0.21 0.145 0.010" pos="0 0.105 0.82" euler="-0.70 0 0" material="play_coral"/>
+            <geom class="prop" name="slide_chute" type="box" size="0.34 0.10 0.008" pos="0.42 0 0.215" euler="0 0.62 0" material="play_yellow"/>
+            <geom class="deco" name="slide_rail_1" type="box" size="0.34 0.008 0.030" pos="0.435 -0.105 0.235" euler="0 0.62 0" material="play_yellow"/>
+            <geom class="deco" name="slide_rail_2" type="box" size="0.34 0.008 0.030" pos="0.435 0.105 0.235" euler="0 0.62 0" material="play_yellow"/>
+            <replicate count="5" offset="0 0 0.075" sep="_">
+                <geom class="deco" name="slide_rung" type="capsule" size="0.009" fromto="-0.17 -0.12 0.06 -0.17 0.12 0.06" material="metal"/>
+            </replicate>
+        </body>
+
+        <!-- Seesaw -->
+        <body name="seesaw" pos="1.30 1.12 0">
+            <geom class="prop" name="seesaw_base" type="cylinder" size="0.06 0.05" pos="0 0 0.05" material="play_purple"/>
+            <geom class="deco" name="seesaw_plank" type="box" size="0.36 0.045 0.010" pos="0 0 0.115" euler="0 0.20 0" material="play_teal"/>
+            <geom class="deco" name="seesaw_handle_1" type="capsule" size="0.007" fromto="-0.24 0 0.17 -0.23 0 0.24" material="play_yellow"/>
+            <geom class="deco" name="seesaw_handle_2" type="capsule" size="0.007" fromto="0.24 0 0.07 0.25 0 0.15" material="play_yellow"/>
+        </body>
+
+        <!-- Sandbox with a bucket and a castle -->
+        <body name="sandbox" pos="3.40 1.62 0">
+            <geom class="deco" name="sandbox_sand" type="box" size="0.40 0.40 0.012" pos="0 0 0.012" material="sand"/>
+            <geom class="prop" name="sandbox_edge_1" type="box" size="0.44 0.025 0.030" pos="0 -0.42 0.030" material="wood"/>
+            <geom class="prop" name="sandbox_edge_2" type="box" size="0.44 0.025 0.030" pos="0 0.42 0.030" material="wood"/>
+            <geom class="prop" name="sandbox_edge_3" type="box" size="0.025 0.44 0.030" pos="-0.42 0 0.030" material="wood"/>
+            <geom class="prop" name="sandbox_edge_4" type="box" size="0.025 0.44 0.030" pos="0.42 0 0.030" material="wood"/>
+            <geom class="deco" name="castle_keep" type="cylinder" size="0.07 0.055" pos="0.12 0.10 0.075" material="sand"/>
+            <geom class="deco" name="castle_tower_1" type="cylinder" size="0.035 0.05" pos="0.02 0.18 0.07" material="sand"/>
+            <geom class="deco" name="castle_tower_2" type="cylinder" size="0.035 0.05" pos="0.22 0.02 0.07" material="sand"/>
+            <geom class="deco" name="bucket" type="cylinder" size="0.04 0.04" pos="-0.18 -0.12 0.064" material="play_teal"/>
+        </body>
+
+        <!-- Bench and trees -->
+        <body name="bench" pos="-1.05 1.35 0" euler="0 0 -0.6">
+            <geom class="prop" name="bench_seat" type="box" size="0.30 0.075 0.010" pos="0 0 0.14" material="wood"/>
+            <geom class="deco" name="bench_back" type="box" size="0.30 0.008 0.045" pos="0 0.085 0.235" euler="-0.15 0 0" material="wood"/>
+            <geom class="prop" name="bench_leg_1" type="box" size="0.012 0.07 0.065" pos="-0.23 0 0.065" material="metal"/>
+            <geom class="prop" name="bench_leg_2" type="box" size="0.012 0.07 0.065" pos="0.23 0 0.065" material="metal"/>
+        </body>
+        <body name="tree_1" pos="-0.95 2.75 0">
+            <geom class="deco" name="tree_1_trunk" type="cylinder" size="0.06 0.35" pos="0 0 0.35" material="wood"/>
+            <geom class="deco" name="tree_1_crown_1" type="sphere" size="0.40" pos="0 0 0.95" material="leaves"/>
+            <geom class="deco" name="tree_1_crown_2" type="sphere" size="0.28" pos="0.28 0.05 0.82" material="leaves_light"/>
+            <geom class="deco" name="tree_1_crown_3" type="sphere" size="0.28" pos="-0.25 -0.08 1.05" material="leaves_light"/>
+        </body>
+        <body name="tree_2" pos="2.90 2.80 0">
+            <geom class="deco" name="tree_2_trunk" type="cylinder" size="0.05 0.30" pos="0 0 0.30" material="wood"/>
+            <geom class="deco" name="tree_2_crown_1" type="ellipsoid" size="0.34 0.34 0.45" pos="0 0 0.95" material="leaves_light"/>
+        </body>
+        <body name="tree_3" pos="5.30 0.95 0">
+            <geom class="deco" name="tree_3_trunk" type="cylinder" size="0.06 0.35" pos="0 0 0.35" material="wood"/>
+            <geom class="deco" name="tree_3_crown_1" type="sphere" size="0.42" pos="0 0 1.00" material="leaves"/>
+            <geom class="deco" name="tree_3_crown_2" type="sphere" size="0.26" pos="-0.12 0.30 0.85" material="leaves_light"/>
+        </body>
+        <body name="tree_4" pos="5.25 -1.45 0">
+            <geom class="deco" name="tree_4_trunk" type="cylinder" size="0.05 0.30" pos="0 0 0.30" material="wood"/>
+            <geom class="deco" name="tree_4_crown_1" type="ellipsoid" size="0.36 0.36 0.50" pos="0 0 1.00" material="leaves"/>
+        </body>
+    </worldbody>
+</mujoco>

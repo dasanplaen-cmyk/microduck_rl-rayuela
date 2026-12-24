@@ -1,6 +1,6 @@
-"""wheel_glide_reward : récompense le ROULEMENT des roues vers l'avant (glisse
-par gravité), plafonné à cap_speed, nul si les roues reculent, NaN-safe.
-Indépendant de toute commande (la tâche pente a une commande nulle).
+"""wheel_glide_reward: rewards the wheels ROLLING forward (gliding by gravity),
+capped at cap_speed, zero if the wheels go backwards, NaN-safe. Independent of any
+command (the slope task has a zero command).
 """
 
 import re
@@ -44,13 +44,13 @@ class _Env:
 
 
 def test_rewards_forward_roll_below_cap():
-    # omega=10 rad/s sur les 4 -> vitesse = 10*0.0175 = 0.175 m/s (< cap 0.35)
+    # omega=10 rad/s on all 4 -> speed = 10*0.0175 = 0.175 m/s (< cap 0.35)
     out = wheel_glide_reward(_Env([10.0, 10.0, 10.0, 10.0]), cap_speed=0.35)
     assert abs(float(out[0]) - 0.175) < 1e-6
 
 
 def test_caps_fast_roll():
-    # omega=40 -> 0.7 m/s -> plafonné à 0.35
+    # omega=40 -> 0.7 m/s -> capped at 0.35
     out = wheel_glide_reward(_Env([40.0, 40.0, 40.0, 40.0]), cap_speed=0.35)
     assert abs(float(out[0]) - 0.35) < 1e-6
 

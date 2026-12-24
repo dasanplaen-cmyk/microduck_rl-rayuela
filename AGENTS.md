@@ -32,6 +32,8 @@ Never launch a long run without one.
 - `src/mjlab_microduck/tasks/microduck_*_env_cfg.py` — one cfg module per task
   family. `microduck_velocity_env_cfg.py` is the main walking recipe AND the
   shared base (robot, DR, obs, commands) other envs build on or mirror.
+- `src/mjlab_microduck/ball_seek.py` — geometry of the head-camera ball approach, shared by
+  the BallApproach task (`mdp.py`) and `scripts/ball_approach_demo.py`: change it in one place.
 - `src/mjlab_microduck/tasks/__init__.py` — task registration (base + `-Backlash-` variants).
 - `src/mjlab_microduck/tasks/backlash.py` — wraps any env cfg into its backlash twin.
 - `src/mjlab_microduck/robot/microduck_constants.py` — robot cfgs, HOME frame, BAM actuator cfg.

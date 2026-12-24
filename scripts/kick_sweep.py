@@ -1,9 +1,9 @@
 """Sweep commanded kick speed -> what the ball actually does, policy in the loop.
 
 Acceptance test for a BallKickSpeed policy, and the source of the
-speed->distance tables the rayuela deployment uses (board_geometry).
+speed->distance tables the hopscotch deployment uses (board_geometry).
 
-Runs escena_rayuela.xml headless (BAM actuators, 50 Hz, exactly as
+Runs hopscotch_scene.xml headless (BAM actuators, 50 Hz, exactly as
 infer_policy), settles the duck at HOME, triggers one kick per commanded speed
 and waits until the ball stops (|v| < 1 cm/s for 0.5 s).
 
@@ -25,7 +25,7 @@ import mujoco
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import infer_policy as ip
 
-SCENE = "src/mjlab_microduck/robot/microduck/escena_rayuela.xml"
+SCENE = "src/mjlab_microduck/robot/microduck/hopscotch_scene.xml"
 WALKING = "policies-v1/alpha_walking.onnx"
 STANDING = "policies-v1/alpha_standing.onnx"
 KICK_LEFT = os.environ.get("KICK_LEFT_ONNX",

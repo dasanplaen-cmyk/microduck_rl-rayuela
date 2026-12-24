@@ -1,11 +1,11 @@
 """Interactive crouch pose editor (roller robot).
 
-Ouvre le viewer MuJoCo avec le robot rollers debout. Dans le panneau "Control"
-du viewer, bouge les sliders (genoux/hanches/chevilles…) pour composer la pose
-ACCROUPIE voulue. La gravité est coupée et la base est maintenue droite +
-abaissée pour que le point le plus bas reste au sol (tu vois donc le tronc
-descendre quand tu plies les genoux). À la fermeture de la fenêtre, la pose est
-imprimée en dict CROUCH_POSE  {nom_articulation: angle_rad}  prêt à coller.
+Opens the MuJoCo viewer with the rollers robot standing. In the viewer's
+"Control" panel, move the sliders (knees/hips/ankles…) to compose the CROUCHED
+pose you want. Gravity is off, and the base is kept upright and lowered so that
+the lowest point stays on the ground (so you see the trunk go down as you bend
+the knees). When the window is closed, the pose is printed as a dict
+CROUCH_POSE  {joint_name: angle_rad}  ready to paste.
 
 Usage:
     uv run python scripts/crouch_pose_editor.py
@@ -30,15 +30,15 @@ def home_value(joint_name: str):
     return 0.0
 
 
-# Modèle direct depuis le spec du robot (14 actionneurs <position> dans le XML).
+# Model straight from the robot spec (14 <position> actuators in the XML).
 model = get_walk_rollers_spec().compile()
 data = mujoco.MjData(model)
 mujoco.mj_resetData(model, data)
-model.opt.gravity[:] = [0, 0, 0]  # rien ne s'effondre : seuls les sliders bougent
+model.opt.gravity[:] = [0, 0, 0]  # nothing collapses: only the sliders move
 
 has_free = model.jnt_type[0] == mujoco.mjtJoint.mjJNT_FREE
 
-# Articulations actionnées (hors roues passives), avec adresse qpos.
+# Actuated joints (without the passive wheels), with their qpos address.
 joints = []
 for i in range(model.njnt):
     name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, i)
@@ -46,7 +46,7 @@ for i in range(model.njnt):
         continue
     joints.append((name, model.jnt_qposadr[i]))
 
-# ctrl initial = pose HOME (les actionneurs position tiennent cette cible).
+# initial ctrl = HOME pose (the position actuators hold that target).
 for a in range(model.nu):
     aname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, a)
     data.ctrl[a] = home_value(aname or "")
@@ -64,8 +64,8 @@ mujoco.mj_forward(model, data)
 
 print("=== Crouch Pose Editor (rollers) ===")
 print(f"actionneurs: {model.nu} | base flottante: {has_free}")
-print("Ouvre le panneau 'Control' du viewer et bouge les sliders pour composer")
-print("la pose ACCROUPIE. Ferme la fenêtre quand c'est bon.\n")
+print("Open the viewer's 'Control' panel and move the sliders to compose")
+print("the CROUCHED pose. Close the window when it looks right.\n")
 
 with mujoco.viewer.launch_passive(model, data) as viewer:
     while viewer.is_running():
@@ -89,11 +89,11 @@ with mujoco.viewer.launch_passive(model, data) as viewer:
         viewer.sync()
         time.sleep(1.0 / 60.0)
 
-print("\n=== Pose accroupie capturée ===\n")
+print("\n=== Captured crouched pose ===\n")
 print("CROUCH_POSE = {")
 for name, adr in joints:
     print(f'    "{name}": {float(data.qpos[adr]):.4f},')
 print("}")
 if has_free:
-    print(f"\n# hauteur de base finale (info) : z = {float(data.qpos[2]):.4f}")
-print("# Colle CROUCH_POSE ici et donne-le a Claude pour cabler la reward.")
+    print(f"\n# final base height (info): z = {float(data.qpos[2]):.4f}")
+print("# Paste CROUCH_POSE into microduck_roller_crouch_env_cfg.py.")

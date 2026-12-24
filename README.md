@@ -1,12 +1,15 @@
-# Microduck RL + Rayuela (ROS 2 Humble)
+# Microduck RL + Hopscotch (ROS 2 Humble)
 
-This branch adds **Rayuela**, a hopscotch game for the
+This branch adds **Hopscotch**, a hopscotch game for the
 [Microduck](https://github.com/pollen-robotics/microduck) robot, as a ROS 2
 Humble application (Ubuntu 22.04) on top of the RL policies from
 [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl).
-For Ubuntu 24.04 and ROS 2 Jazzy, use the [rayuela-ros2-jazzy](https://github.com/dasanplaen-cmyk/microduck_rl-rayuela/tree/rayuela-ros2-jazzy) branch instead.
+The same code also builds and runs on Ubuntu 24.04 with ROS 2 Jazzy: replace
+`humble` with `jazzy` in the commands below. The older
+[rayuela-ros2-jazzy](https://github.com/dasanplaen-cmyk/microduck_rl-rayuela/tree/rayuela-ros2-jazzy)
+branch still has the previous (Spanish) package and topic names.
 
-
+![The hopscotch board in its playground](docs/images/playground.jpg)
 
 For everything that is not the game (training tasks, the BAM actuator model,
 backlash variants, project structure, publishing a policy), see the
@@ -16,21 +19,23 @@ The reward-design rules and the workflow for creating new tasks are in
 
 **Contents**
 
-- [Rayuela: a hopscotch game](#rayuela-a-hopscotch-game)
+- [Hopscotch: a hopscotch game](#hopscotch-a-hopscotch-game)
   - [Nodes](#nodes) · [Topics](#topics) · [Launch arguments](#launch-arguments) · [Policies](#policies) · [How it works](#how-it-works)
+- [Finding the ball with the head camera](#finding-the-ball-with-the-head-camera)
 - [Setup](#setup)
   - [0. Requirements](#0-requirements) · [1. Clone](#1-clone) · [2. Project venv](#2-project-venv-terminal-a) · [3. ROS 2 Humble](#3-ros-2-humble-terminal-b) · [4. Build](#4-build-the-ros-2-workspace-terminal-b) · [5. Launch](#5-launch-the-game-terminal-b) · [6. Without ROS 2](#6-without-ros-2-terminal-a)
 - [Troubleshooting](#troubleshooting)
 
-## Rayuela: a hopscotch game
+## Hopscotch: a hopscotch game
 
 <!-- VIDEO: one run. Kick, ball lands on a square, duck walks/rolls to it. -->
 
 The duck kicks a ball onto a hopscotch board, a camera works out which square
-(*casilla*) it landed on, and the duck walks, or rolls, to that square. The game
+it landed on, and the duck walks, or rolls, to that square. You play it from a
+[control panel in the browser](#control-panel) or from the keyboard. The game
 lives in [`ros2_microduck/`](ros2_microduck/) and doubles as the end-to-end
-integration test for the whole policy family. Casillas are numbered 1 to 9,
-and 10 is the *cielo* (the half-circle at the far end).
+integration test for the whole policy family. Squares are numbered 1 to 9,
+and 10 is the *sky* (the half-circle at the far end).
 
 https://github.com/user-attachments/assets/3912fb5d-77c5-415f-b958-27979f76b475
 
@@ -39,11 +44,12 @@ https://github.com/user-attachments/assets/3912fb5d-77c5-415f-b958-27979f76b475
 | Node | What it does |
 |---|---|
 | `sim_worker.py` + `bridge_node` | The simulation: MuJoCo and the ONNX policies with the BAM actuators they were trained on, running in the project venv. `bridge_node` connects it to ROS (see [How it works](#how-it-works)) and publishes the camera, the duck pose and `current_policy`. |
-| `vision_node` | Rectifies the angled camera to a metric top-down view, finds the ball and reports the casilla it stops on. |
-| `control_node` | Drives the duck to the reported casilla, and back to HOME on request. |
-| `teleop_keyboard` | Manual driving, tricks, and "kick to casilla N" (digits 1-9, 0 = cielo). |
+| `vision_node` | Calibrates the angled camera, again whenever it is moved, rectifies it to a metric top-down view, finds the ball and reports the square it stops on. |
+| `control_node` | Drives the duck to the reported square, or to the one you ask for, and back to HOME on request. |
+| `web_node` | The [control panel](#control-panel). |
+| `teleop_keyboard` | Manual driving, tricks, and "kick to square N" (digits 1-9, 0 = sky). |
 
-Source: [`ros2_microduck/src/rayuela/rayuela/`](ros2_microduck/src/rayuela/rayuela/).
+Source: [`ros2_microduck/src/hopscotch/hopscotch/`](ros2_microduck/src/hopscotch/hopscotch/).
 Besides one file per node, it holds the shared modules:
 
 | Module | Contents | Imported by |
@@ -51,35 +57,58 @@ Besides one file per node, it holds the shared modules:
 | `sim_setup.py` | Policy loading, walk/stand thresholds, command handling, cameras | `sim_worker` |
 | `ros_utils.py` | ROS message builders and the common `main()` | every rclpy node |
 | `board_geometry.py` | Board, camera and kick-calibration tables | everything (stdlib only) |
+| `camera_calibration.py` | Where the camera is, from the fiducials and the duck | `vision_node` (no ROS) |
+| `web_server.py` | The HTTP side of the control panel; the page is in [`web/`](ros2_microduck/src/hopscotch/web/) | `web_node` (stdlib only) |
 | `kick_command.py` | The `behavior_cmd` kick grammar | `sim_setup`, `vision_node` (stdlib only) |
-| `rayuela_ipc.py` | Socket protocol between `sim_worker` and `bridge_node` | both (stdlib only) |
+| `sim_ipc.py` | Socket protocol between `sim_worker` and `bridge_node` | both (stdlib only) |
 | `paths.py` | Finds the checkout at runtime | everything (stdlib only) |
 
-The custom message `TargetCasilla` is in
-[`ros2_microduck/src/rayuela_msgs/`](ros2_microduck/src/rayuela_msgs/).
+The custom messages `TargetSquare` and `CameraStatus` are in
+[`ros2_microduck/src/hopscotch_msgs/`](ros2_microduck/src/hopscotch_msgs/).
+
+### Control panel
+
+![The control panel: the board, the orders and the camera](docs/images/control_panel.jpg)
+
+The launch file starts it: open <http://localhost:8080>. Press a square and the
+duck walks there; **Go home** and **Stop** do what they say, also half way to a
+square. With *Kick the ball there* selected, the squares kick the ball instead;
+the duck has to be at home, and steady, for that. Below the camera you see
+which markers it recognises and whether it is calibrated.
+**Bump the camera** (simulation only) moves it, to watch it recalibrate.
+
+To use it from a phone on the same network, launch with `web_host:=0.0.0.0` and
+open `http://<address of this computer>:8080`. There is no password: anybody on
+that network can then move the duck.
 
 ### Topics
 
 | Topic | Type | Publisher → subscriber |
 |---|---|---|
-| `/rayuela/cmd_vel` | `geometry_msgs/Twist` | control / teleop → sim |
-| `/rayuela/behavior_cmd` | `std_msgs/String` | control / teleop → sim, vision, control |
-| `/rayuela/go_home` | `std_msgs/Bool` | teleop → control |
-| `/rayuela/duck_pose` | `geometry_msgs/PoseStamped` | sim → control |
-| `/rayuela/current_policy` | `std_msgs/String` | sim → control |
-| `/rayuela/angled_camera/image_raw` | `sensor_msgs/Image` | sim → vision |
-| `/rayuela/angled_camera/camera_info` | `sensor_msgs/CameraInfo` | sim (latched) |
-| `/rayuela/topdown_camera/image_raw` | `sensor_msgs/Image` | vision (rectified board) |
-| `/rayuela/ball/position` | `geometry_msgs/PointStamped` | vision |
-| `/rayuela/target_casilla` | `rayuela_msgs/TargetCasilla` | vision → control |
+| `/hopscotch/cmd_vel` | `geometry_msgs/Twist` | control / teleop → sim |
+| `/hopscotch/behavior_cmd` | `std_msgs/String` | control / teleop → sim, vision, control |
+| `/hopscotch/go_home` | `std_msgs/Bool` | teleop / web → control |
+| `/hopscotch/go_to_square` | `std_msgs/Int32` | web → control, vision |
+| `/hopscotch/activity` | `std_msgs/String` | control → web (latched) |
+| `/hopscotch/duck_pose` | `geometry_msgs/PoseStamped` | sim → control, vision, web |
+| `/hopscotch/current_policy` | `std_msgs/String` | sim → control |
+| `/hopscotch/angled_camera/image_raw` | `sensor_msgs/Image` | sim → vision |
+| `/hopscotch/angled_camera/camera_info` | `sensor_msgs/CameraInfo` | sim → vision (latched) |
+| `/hopscotch/camera_status` | `hopscotch_msgs/CameraStatus` | vision → web (latched) |
+| `/hopscotch/recalibrate` | `std_msgs/Empty` | web → vision |
+| `/hopscotch/sim/camera_offset` | `geometry_msgs/Twist` | web → sim. Moves the simulated camera (m, rad) from its place; zeros put it back |
+| `/hopscotch/topdown_camera/image_raw` | `sensor_msgs/Image` | vision (rectified board) |
+| `/hopscotch/ball/position` | `geometry_msgs/PointStamped` | vision |
+| `/hopscotch/target_square` | `hopscotch_msgs/TargetSquare` | vision → control |
 
 `behavior_cmd` accepts `kick_left`, `kick_right`, `kick_right:<m/s>` (kick
-with a target ball speed), `kick_casilla:<N>` (pick the foot and speed for
-casilla N), `roulade`, `ground_pick`, `toggle_sit` and `stop`. For example:
+with a target ball speed), `kick_square:<N>` (pick the foot and speed for
+square N), `roulade`, `ground_pick`, `toggle_sit` and `stop`. For example:
 
 ```bash
-ros2 topic pub --once /rayuela/behavior_cmd std_msgs/msg/String "{data: 'kick_casilla:7'}"
-ros2 topic pub --once /rayuela/go_home std_msgs/msg/Bool "{data: true}"
+ros2 topic pub --once /hopscotch/behavior_cmd std_msgs/msg/String "{data: 'kick_square:7'}"
+ros2 topic pub --once /hopscotch/go_home std_msgs/msg/Bool "{data: true}"
+ros2 topic pub --once /hopscotch/go_to_square std_msgs/msg/Int32 "{data: 5}"
 ```
 
 ### Launch arguments
@@ -89,10 +118,12 @@ ros2 topic pub --once /rayuela/go_home std_msgs/msg/Bool "{data: true}"
 | `use_viewer` | `false` | Opens the MuJoCo viewer. |
 | `enable_vision` | `true` | Runs `vision_node`. |
 | `enable_control` | `true` | Runs `control_node`. |
+| `enable_web` | `true` | Runs `web_node`. |
+| `web_host`, `web_port` | `127.0.0.1`, `8080` | Where the control panel listens. `0.0.0.0` opens it to the network. |
 | `venv_python` | `<repo>/.venv/bin/python3` | Interpreter that runs `sim_worker.py`. |
 | `vis_raw` | `false` | Debug window with the angled camera. |
 | `vis_rect` | `false` | Debug window with the rectified board and the detected ball. |
-| `vertical_view` | `false` | Rotates the rectified board view (and the published `/rayuela/topdown_camera/image_raw`) so the cielo is at the top. |
+| `vertical_view` | `false` | Rotates the rectified board view (and the published `/hopscotch/topdown_camera/image_raw`) so the sky is at the top. |
 
 ### Policies
 
@@ -107,6 +138,7 @@ included in the repo:
 | `alpha_ground_pick.onnx` | `Mjlab-GroundPick-Flat-MicroDuck` |
 | `roulade.onnx` | `Mjlab-Roulade-Flat-MicroDuck` |
 | `ball_kick_speed_right.onnx`, `ball_kick_speed_left.onnx` | `Mjlab-BallKickSpeed-{Right,Left}-Flat-MicroDuck` |
+| `ball_approach.onnx` | `Mjlab-BallApproach-Flat-MicroDuck` (only used by [the camera demo](#finding-the-ball-with-the-head-camera), not by the game) |
 
 If either BallKickSpeed file is missing, the game falls back to
 `ball_kick_right.onnx` / `ball_kick_left.onnx` (fixed-strength kicks). To
@@ -121,12 +153,33 @@ Python 3.10, while mujoco, onnxruntime and bam live in the project's Python
 3.12 venv. So `sim_worker.py` runs the simulation in the venv, and
 `bridge_node` republishes its pose and camera frames as ROS topics and sends
 `cmd_vel` and `behavior_cmd` back over a Unix socket. The wire format is in
-`rayuela_ipc.py`. That file and `kick_command.py` (the command grammar above)
+`sim_ipc.py`. That file and `kick_command.py` (the command grammar above)
 use only the standard library, because both interpreters import them.
 `paths.py` finds the checkout at runtime, so no home directory is hardcoded.
 
-**Vision.** Four coloured fiducials give a one-off homography into a metric
-top-down canvas, where the ball is a blob of known size. The ball is picked
+**Camera calibration.** The four coloured fiducials give the position of the
+camera, and with it the view into a metric top-down canvas. `vision_node` checks
+them in every image. When they shift, it stops reporting the ball, waits until
+the camera has been still for half a second, and calibrates again. If only three
+are in view it uses the duck too: three points fit several camera positions, and
+the right one is where the camera sees the duck at the position the robot
+reports. With fewer it says so and waits. In simulation, about 200 random moves of
+up to some 20 cm gave these errors on the board:
+
+| In view | Calibrated | Median error | Worst |
+|---|---|---|---|
+| 4 fiducials | 127 of 127 | 1 mm | 3 mm |
+| 3 fiducials and the duck | 65 of 71 | 4-8 mm | 92 mm |
+
+Squares are 300 mm wide, so aim for four. The discs are found up to about 4 m
+away. It publishes the result as the `world` → `angled_cam` transform.
+
+With a real camera, publish its `camera_info`: its focal length and distortion
+are used, and it may be mounted anywhere that shows the fiducials. Set
+`FIDUCIAL_HEIGHT_M` in `camera_calibration.py` to 0 for printed markers, and
+check the colour thresholds. This has not been tried on a real camera.
+
+**Vision.** On the top-down canvas the ball is a blob of known size. It is picked
 by *solidity* rather than size or circularity: the duck is orange too, and at
 the far end of the board the homography stretches the ball into a 2:1 ellipse,
 which ruins circularity but not convexity. When the duck lies on the ball and
@@ -140,15 +193,76 @@ controller.
 **Kick calibration.** `scripts/kick_sweep.py` runs the kick policy in the
 loop and measures what each commanded speed actually does: travel, exit
 speed, off-axis angle, and whether the duck stayed on its feet. These sweeps
-produce the per-foot tables in `board_geometry.py` that map a casilla to a
-kick command, and they are the acceptance test for a retrained kick.
+produce the per-foot tables in `board_geometry.py` that map a square to a
+kick command, and they are the acceptance test for a retrained kick. A typed
+speed (`kick_right:<m/s>`) is clamped to the range those sweeps covered
+(`KICK_SPEED_LIMITS`), and a speed that is not a positive number is rejected.
+
+**Playground.** [`hopscotch_scene.xml`](src/mjlab_microduck/robot/microduck/hopscotch_scene.xml)
+puts the board on a schoolyard with a slide, swings, a seesaw, a sandpit and a
+goal ([`playground.xml`](src/mjlab_microduck/robot/microduck/playground.xml)).
+All of it is scenery: it stands outside the board, does not collide, and leaves
+the floor and ball physics untouched, so the kick tables stay valid. It also
+avoids the colours `vision_node` looks for. `tests/test_playground.py` checks
+all of that, so run it after moving things around.
 
 **Mirrored policies.** The two kick tasks are mirror images and the robot is
 symmetric, so `scripts/mirror_policy.py` turns the right-foot policy into a
 left-foot one by permuting and sign-flipping the 61-D observation and the 14-D
 action, and can bake that into a standalone `.onnx`. The mirrored policy beat
 the separately trained left policy (+1.5° of drift mid-range against +19.6°)
-and is what makes all ten casillas reachable.
+and is what makes all ten squares reachable.
+
+## Finding the ball with the head camera
+
+In the game the simulator puts the ball in front of the foot before every kick,
+because the kick policies are blind and need it within about 15 mm. This demo
+does it for real: the duck looks for the ball with its own camera, walks up to
+it, lines up with the direction it has to kick in, and kicks.
+
+```bash
+uv run python scripts/ball_approach_demo.py --trials 10
+uv run python scripts/ball_approach_demo.py --trials 10 --approach policies-v1/ball_approach.onnx
+uv run python scripts/ball_approach_demo.py --trials 3 --video duck.mp4
+```
+
+(On a machine without a display, put `MUJOCO_GL=egl` in front.)
+
+The head camera frames are rendered at 15 fps, the ball is found in them by
+colour, and its position on the ground follows from the camera pose. From there
+there are two ways to walk to it:
+
+| | How | Reached the ball | Good kick | Median time | Ball within 15 mm |
+|---|---|---|---|---|---|
+| Baseline (default) | The walking policy, steered by a hand-written controller ([`ball_seek.py`](src/mjlab_microduck/ball_seek.py)) | 76 of 80 | 75 | 7.1 s | 55 |
+| `--approach policies-v1/ball_approach.onnx` | One policy trained for the whole approach, `Mjlab-BallApproach-Flat-MicroDuck` | 76 of 80 | 76 | 3.1 s | 18 |
+
+Same 80 simulated trials for both: ball 0.25-1 m away, kick direction up to 30°
+off. A good kick is over half the commanded speed and within 20° of the aim.
+The trained policy is twice as fast, but it stops with the ball about 20 mm too
+far forward (12 mm for the baseline), so its kicks have less margin. In the
+training environment the same policy stops within about 10 mm, so part of the
+gap comes from the change of simulator. To make it more precise, the first
+thing to try is a smaller `distance_std` in `ball_spot_reward`.
+
+Train and export the second one with:
+
+```bash
+uv run train Mjlab-BallApproach-Flat-MicroDuck --env.scene.num-envs 64 --agent.max_iterations 5   # smoke test
+uv run train Mjlab-BallApproach-Flat-MicroDuck --env.scene.num-envs 2048
+uv run python scripts/export.py Mjlab-BallApproach-Flat-MicroDuck --checkpoint-file <model.pt> --onnx-file ball_approach.onnx
+```
+
+2048 environments fit in 4 GB of GPU memory (about 2.5 s per iteration on a
+laptop RTX 4050). No images are rendered in training: the ball is projected
+through the real camera pose and field of view, with the frame rate, delay,
+noise and missed detections of a real detector. The observation keeps the 61-D
+layout of the other policies. The three twist slots carry the ball position and
+the kick direction, and the head slots a command that keeps the ball in view.
+
+None of this has run on the real robot yet. There, the ball detector needs its
+colour thresholds checked against the real camera and light, and the kick
+direction has to come from integrating the gyro.
 
 ## Setup
 
@@ -158,7 +272,7 @@ terminal:
 | Terminal | Environment | Python | Contains | Used for |
 |---|---|---|---|---|
 | A | Project venv (`.venv/`, managed by `uv`) | 3.12 | mjlab, MuJoCo Warp, torch, rsl_rl, onnxruntime, BAM | Training, ONNX export, simulation with BAM actuators |
-| B | ROS 2 Humble (system Python) | 3.10 | rclpy, messages, colcon, OpenCV | The rayuela nodes (vision, control, teleop, bridge) |
+| B | ROS 2 Humble (system Python) | 3.10 | rclpy, messages, colcon, OpenCV | The hopscotch nodes (vision, control, teleop, bridge) |
 
 **Keep them apart.** Do not source ROS in terminal A: ROS's `PYTHONPATH`
 (Python 3.10 packages) leaks into the 3.12 venv. If your `~/.bashrc` runs
@@ -168,14 +282,14 @@ Likewise, do not activate the venv in terminal B (VS Code may do it for you):
 
 ### 0. Requirements
 
-- Ubuntu 22.04 (the platform for ROS 2 Humble).
+- Ubuntu 22.04 with ROS 2 Humble, or Ubuntu 24.04 with ROS 2 Jazzy.
 - An NVIDIA GPU, **only for training**. The game and `infer_policy.py` run on CPU.
 - About 10 GB of free disk space.
 
 ### 1. Clone
 
 ```bash
-git clone -b rayuela-ros2-humble https://github.com/dasanplaen-cmyk/microduck_rl-rayuela ~/microduck_rl-rayuela 
+git clone -b rayuela-ros2-humble https://github.com/dasanplaen-cmyk/microduck_rl-rayuela ~/microduck_rl-rayuela
 cd ~/microduck_rl-rayuela
 ```
 
@@ -199,7 +313,7 @@ Check the install:
 
 ```bash
 uv run list-envs        # should list Mjlab-BallKickSpeed-*
-uv run --with pytest pytest tests/test_ball_kick_speed_cfg.py tests/test_rayuela_paths.py
+uv run --with pytest pytest tests/test_ball_kick_speed_cfg.py tests/test_hopscotch_paths.py
 uv run train Mjlab-BallKickSpeed-Right-Flat-MicroDuck \
     --env.scene.num-envs 64 --agent.max_iterations 5     # smoke test, needs a GPU
 ```
@@ -221,34 +335,41 @@ sudo apt install -y python3-colcon-common-extensions python3-numpy python3-openc
 source /opt/ros/humble/setup.bash
 cd ~/microduck_rl-rayuela/ros2_microduck
 colcon build --symlink-install && source install/setup.bash
-ros2 interface show rayuela_msgs/msg/TargetCasilla   # checks the custom message
+ros2 interface show hopscotch_msgs/msg/TargetSquare   # checks the custom message
+(cd src/hopscotch && python3 -m pytest test/test_camera_calibration.py test/test_web_server.py)   # optional
 ```
+
+If you built this workspace before the packages were renamed from `rayuela` to
+`hopscotch`, delete `ros2_microduck/build`, `install` and `log` first, or the
+old packages stay available next to the new ones.
 
 ### 5. Launch the game (terminal B)
 
 ```bash
-ros2 launch rayuela rayuela.launch.py use_viewer:=true
+ros2 launch hopscotch hopscotch.launch.py use_viewer:=true
 ```
+
+Then open <http://localhost:8080> for the [control panel](#control-panel).
 
 The simulation runs with the venv's Python (`.venv/bin/python3`), so step 2
 must be done first. If your venv is somewhere else, add
 `venv_python:=/path/to/python3`. To see what the vision node detects, add
 `vis_rect:=true` (rectified board with the ball), `vis_raw:=true` (angled
-camera) and `vertical_view:=true` (board shown vertically, cielo at the top).
+camera) and `vertical_view:=true` (board shown vertically, sky at the top).
 
 Run the keyboard teleop in a third terminal with ROS sourced:
 
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/microduck_rl-rayuela/ros2_microduck/install/setup.bash
-ros2 run rayuela teleop_keyboard
+ros2 run hopscotch teleop_keyboard
 ```
 
 | Key | Action |
 |---|---|
 | Arrows | Walk forward / backward, turn left / right |
 | Space | Zero the velocity command |
-| `1`-`9`, `0` | Kick the ball to casilla 1-9, or to the cielo (10) |
+| `1`-`9`, `0` | Kick the ball to square 1-9, or to the sky (10) |
 | `k` / `l` | Kick with the left / right foot |
 | `r` | Roulade (forward roll) |
 | `g` | Ground pick |
@@ -266,7 +387,7 @@ cd ~/microduck_rl-rayuela
 uv run scripts/infer_policy.py --new-cmd-obs --walking policies-v1/alpha_walking.onnx \
     --standing policies-v1/alpha_standing.onnx --roulade policies-v1/roulade.onnx \
     --sitstand policies-v1/alpha_sitstand.onnx --ground-pick policies-v1/alpha_ground_pick.onnx \
-    --kick-right policies-v1/ball_kick_speed_right.onnx --kick-left policies-v1 ball_kick_speed_left.onnx \
+    --kick-right policies-v1/ball_kick_speed_right.onnx --kick-left policies-v1/ball_kick_speed_left.onnx \
     --kick-speed-commanded --kick-speed 0.3
 ```
 

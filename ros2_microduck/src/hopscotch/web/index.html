@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hopscotch duck</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='82' font-size='84'>🦆</text></svg>">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<main>
+  <section class="play" aria-label="Board">
+    <div id="board" class="board">
+      <button id="home" class="home" type="button" data-action="go_home">Home</button>
+      <svg id="overlay" class="overlay" aria-hidden="true">
+        <circle id="ball" r="3.5" hidden></circle>
+        <g id="duck" hidden>
+          <circle r="7.5"></circle>
+          <path d="M-3.4 -6.2 L0 -12.5 L3.4 -6.2 Z"></path>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <section class="side" aria-label="Controls">
+    <p id="activity" class="activity" role="status">Connecting…</p>
+
+    <fieldset class="mode">
+      <legend>When I press a square</legend>
+      <label><input type="radio" name="mode" value="go_to_square" checked><span>Walk there</span></label>
+      <label><input type="radio" name="mode" value="kick_to_square"><span>Kick the ball there</span></label>
+    </fieldset>
+    <p id="hint" class="hint"></p>
+
+    <div class="orders">
+      <button type="button" class="order" data-action="go_home">Go home</button>
+      <button type="button" class="order stop" data-action="stop" id="stop">Stop</button>
+    </div>
+    <p id="reply" class="reply" role="alert"></p>
+
+    <div class="camera">
+      <div class="picture">
+        <img id="picture" alt="Board camera" hidden>
+        <p id="no-picture">No image from the camera</p>
+      </div>
+      <div class="views" role="group" aria-label="Camera view">
+        <button type="button" data-view="angled" aria-pressed="true">Camera</button>
+        <button type="button" data-view="topdown" aria-pressed="false">Seen from above</button>
+      </div>
+      <div class="calibration">
+        <p id="calibration" class="calibration-state">Camera not available</p>
+        <ul id="fiducials" class="fiducials" aria-label="Markers the camera sees"></ul>
+        <p id="calibration-detail" class="detail"></p>
+        <div class="small-orders">
+          <button type="button" data-action="recalibrate">Recalibrate now</button>
+          <span id="simulated" hidden>
+            <button type="button" data-action="bump_camera">Bump the camera</button>
+            <button type="button" data-action="restore_camera">Put it back</button>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="panel.js"></script>
+</body>
+</html>
