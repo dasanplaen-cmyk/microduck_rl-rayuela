@@ -22,7 +22,7 @@ cheats
 *.pch
 nohup.out
 *.onnx
-# ...except the policies the rayuela game loads, which ship with the repo.
+# ...except the policies the hopscotch game loads, which ship with the repo.
 !policies-v1/*.onnx
 beyondmimic_motions/
 artifacts/

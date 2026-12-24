@@ -9,9 +9,9 @@ therefore hot-swappability — untouched.
 Speed, not distance: the training ball has no rolling resistance and never
 stops, so a landing distance is undefined here, while exit speed is what the
 kick actually controls and survives a change of floor. The floor-specific
-speed->distance map lives on the deployment side (rayuela board_geometry).
+speed->distance map lives on the deployment side (hopscotch board_geometry).
 
-Measured with the trained policy in the loop (escena_rayuela.xml, from HOME):
+Measured with the trained policy in the loop (hopscotch_scene.xml, from HOME):
 
     command  exit speed  off-axis angle   travel
       0.30      0.67       -20 deg         0.46 m
@@ -43,7 +43,7 @@ from mjlab_microduck.tasks.microduck_ball_kick_env_cfg import (
 )
 
 # Widest range the command is ever sampled from, LOG-uniformly so every octave
-# gets the same experience (the low end is the hard part, and the one casilla 1
+# gets the same experience (the low end is the hard part, and the one square 1
 # needs). The ceiling was cut from 2.6 after a run where the exit speed
 # saturated around 1.76: unfillable commands taught the policy to throw itself
 # at them, falling during the kick at every command >= 0.80.

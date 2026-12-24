@@ -757,7 +757,7 @@ class PolicyInference:
         self.command[1] = np.sin(2 * np.pi * self.ground_pick_phase)
         self.command[2] = 0.0
 
-    def trigger_behavior(self, name, kick_speed=None):
+    def trigger_behavior(self, name, kick_speed=None, place_ball=True):
         """Start an episodic behavior (kick_left / kick_right / roulade).
 
         The behavior policies were trained to run from a standing start with an
@@ -765,6 +765,8 @@ class PolicyInference:
         timer hands control back to walking/standing afterwards.
         ``kick_speed`` (m/s) sets the target ball exit speed for a
         speed-commanded kick (see kick_speed_commanded); ignored otherwise.
+        ``place_ball=False`` kicks the ball where it lies instead of putting it
+        in front of the foot first.
         """
         if kick_speed is not None:
             self.kick_speed = float(kick_speed)
@@ -784,7 +786,7 @@ class PolicyInference:
         if self.slope_mode:
             print(f"Cannot start {name} during slope mode")
             return
-        if name in ("kick_left", "kick_right"):
+        if place_ball and name in ("kick_left", "kick_right"):
             self._place_ball(name)
         self.behavior_mode = name
         self.behavior_time_left = self.behavior_durations[name]
@@ -1017,7 +1019,7 @@ def main():
     parser.add_argument("--roulade", type=str, default=None, help="Path to roulade (forward roll) policy ONNX (press R to trigger). Requires --new-cmd-obs.")
     parser.add_argument("--kick-duration", type=float, default=3.0, help="Seconds a kick policy stays active before handing back to standing/walking (default: 3.0)")
     parser.add_argument("--kick-speed-commanded", action="store_true", help="The --kick-left/--kick-right policies are BallKickSpeed ones: feed them a target ball exit speed through the twist vx slot (fixed-speed kick policies must NOT get this flag — they were trained on an all-zero command)")
-    parser.add_argument("--kick-speed", type=float, default=1.0, help="Target ball exit speed in m/s for --kick-speed-commanded (~0.3-1.8 spans the rayuela board; default: 1.0)")
+    parser.add_argument("--kick-speed", type=float, default=1.0, help="Target ball exit speed in m/s for --kick-speed-commanded (~0.3-1.8 spans the hopscotch board; default: 1.0)")
     parser.add_argument("--roulade-duration", type=float, default=2.0, help="Seconds the roulade policy stays active before handing back to standing/walking (default: 2.0, ~the roll itself; the standing/walking policy takes over for the settle)")
     parser.add_argument("--lin-vel-x", type=float, default=0.0, help="Initial linear velocity X command (m/s)")
     parser.add_argument("--lin-vel-y", type=float, default=0.0, help="Initial linear velocity Y command (m/s)")

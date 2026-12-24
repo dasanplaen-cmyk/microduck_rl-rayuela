@@ -1,0 +1,23 @@
+<mujoco model="hopscotch_scene">
+    <include file="robot_groundcontact.xml"/>
+    <include file="hopscotch_board.xml"/>
+    <include file="hopscotch_ball.xml"/>
+    <include file="playground.xml"/>
+
+    <statistic center="1.2 0.25 0.25" extent="2.2"/>
+
+    <visual>
+        <headlight diffuse="0.26 0.26 0.26" ambient="0.48 0.48 0.48" specular="0 0 0"/>
+        <global azimuth="128" elevation="-24"/>
+        <quality shadowsize="4096"/>
+        <!-- The shadow map covers the whole yard; at the default 1 its edge
+             crosses the grass and speckles it. -->
+        <map shadowclip="2.5"/>
+    </visual>
+
+    <worldbody>
+        <!-- Keep the floor's name, type and default friction: the kick tables in
+             board_geometry.py were measured on it (scripts/kick_sweep.py). -->
+        <geom name="floor" type="plane" size="0 0 0.05" material="grass"/>
+    </worldbody>
+</mujoco>

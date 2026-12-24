@@ -20,6 +20,8 @@ from mjlab.managers.event_manager import requires_model_fields
 from mjlab.utils.lab_api.math import matrix_from_quat, wrap_to_pi, quat_apply, quat_from_angle_axis
 from rsl_rl.algorithms.ppo import PPO as _PPO
 
+from mjlab_microduck import ball_seek
+
 # ---------------------------------------------------------------------------
 # Patch 1: RewardManager.compute — sanitize NaN rewards before they enter the
 # PPO buffer.  mjlab computes rewards BEFORE resetting environments, so any
@@ -981,14 +983,14 @@ def robot_state_is_nan(
     but standard mjlab rewards can still be NaN here. One NaN reward is
     tolerable because done=True prevents it propagating backward through GAE.
 
-    Couvre TOUT l'état physique, pas seulement joint_pos : la divergence du
-    contact fait souvent exploser le FREE-JOINT de base (position/orientation/
-    vitesse) ou les ROUES passives, pas les joints actionnés. Ces quantités
-    alimentent des termes d'obs critic (base_lin_vel, base_ang_vel,
-    projected_gravity, wheel_vel) ; si on ne les surveille pas, l'env ne se
-    reset pas et le NaN atteint l'obs → le check_nan de rsl_rl tue tout
-    l'entraînement. On teste la non-finitude (NaN ET inf, l'inf devenant NaN en
-    aval lors de la normalisation de projected_gravity).
+    Covers the WHOLE physical state, not just joint_pos: a contact divergence
+    often blows up the base FREE JOINT (position/orientation/velocity) or the
+    passive WHEELS, not the actuated joints. Those quantities feed critic obs
+    terms (base_lin_vel, base_ang_vel, projected_gravity, wheel_vel); if they
+    are not watched, the env does not reset and the NaN reaches the obs →
+    rsl_rl's check_nan kills the whole training run. We test for non-finite
+    values (NaN AND inf, since inf becomes NaN downstream when
+    projected_gravity is normalised).
     """
     asset: Entity = env.scene[asset_cfg.name]
     d = asset.data
@@ -1021,12 +1023,11 @@ def root_height_below(
 ) -> torch.Tensor:
     """Terminate when the trunk drops below ``min_height`` in world z.
 
-    Utilisé par roller_slope comme « tombé dans le vide » : le terrain a un
-    plat de sortie au bas de la rampe, donc une descente normale ne passe
-    jamais sous le niveau du plat de sortie le plus bas. Choisir min_height
-    en dessous de ce niveau => la terminaison ne se déclenche que si le robot
-    quitte le solide et chute dans le vide. Indépendant de la géométrie exacte
-    de la rampe (longueur/pente).
+    Used by roller_slope as "fell into the void": the terrain has a flat run-out
+    at the bottom of the ramp, so a normal descent never goes below the level of
+    the lowest run-out. Choosing min_height below that level => the termination
+    only fires if the robot leaves the solid ground and falls into the void.
+    Independent of the exact ramp geometry (length/slope).
     """
     asset: Entity = env.scene[asset_cfg.name]
     return asset.data.root_link_pos_w[:, 2] < min_height
@@ -1037,13 +1038,13 @@ def descent_speed_reward(
     cap: float = 0.8,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Récompense la vitesse d'avance vers le BAS de la pente (monde +x).
+    """Reward the forward speed DOWN the slope (world +x).
 
-    La rampe descend en +x, donc la vitesse linéaire monde en x mesure la
-    progression de descente. Plafonnée à ``cap`` m/s : encourage à se laisser
-    glisser sans pousser à dévaler de plus en plus vite. Nulle si le robot
-    recule/remonte (vx < 0). Sans cette récompense, l'optimum est de rester
-    immobile et droit (le robot « freine » au lieu de glisser). NaN-safe.
+    The ramp descends towards +x, so the world linear velocity in x measures the
+    descent progress. Capped at ``cap`` m/s: encourages letting go and gliding
+    without pushing to hurtle down ever faster. Zero if the robot moves back up
+    (vx < 0). Without this reward the optimum is to stay still and upright (the
+    robot "brakes" instead of gliding). NaN-safe.
     """
     asset: Entity = env.scene[asset_cfg.name]
     vx = torch.nan_to_num(
@@ -1059,14 +1060,14 @@ def reset_rolling_entry(
     wheel_radius: float = 0.0175,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> None:
-    """Départ en ROULEMENT sans glissement (élan aux roues).
+    """ROLLING start without slip (momentum in the wheels).
 
-    Tire une vitesse d'avance v par env ; met la vitesse LINÉAIRE de base (x
-    monde) = v ET la vitesse de ROTATION des 4 roues passives = v / r, donc
-    ω·r = v => zéro glissement au contact. Évite l'à-coup de l'ancienne poussée
-    base-seule (base qui bouge, roues immobiles = patinage brutal au 1er pas).
-    À exécuter APRÈS reset_base (qui pose la base ; ne plus lui donner de
-    velocity_range).
+    Draws a forward speed v per env; sets the base LINEAR velocity (world x) = v
+    AND the ROTATION speed of the 4 passive wheels = v / r, so ω·r = v => zero
+    slip at the contact. Avoids the jolt of the former base-only push (moving
+    base, still wheels = violent skid on the first step). Must run AFTER
+    reset_base (which places the base; do not give it a velocity_range any
+    more).
     """
     asset: Entity = env.scene[asset_cfg.name]
     if env_ids is None:
@@ -1095,14 +1096,14 @@ def wheel_glide_reward(
     cap_speed: float = 0.35,
     wheel_radius: float = 0.0175,
 ) -> torch.Tensor:
-    """Récompense le ROULEMENT des roues vers l'avant (glisse), plafonné.
+    """Reward the wheels ROLLING forward (glide), capped.
 
-    Contrairement à descent_speed (vitesse de la BASE, qu'on peut atteindre en
-    "courant"/poussant), on récompense la rotation des ROUES passives = vraie
-    glisse par roulement. Indépendant de toute commande (la tâche pente a une
-    commande nulle : la glisse vient de la gravité). Plafonné à ``cap_speed``
-    (m/s de vitesse de roulement) -> AUCUNE incitation à accélérer au-delà ; nul
-    si les roues reculent (remontée). NaN-safe.
+    Unlike descent_speed (speed of the BASE, which can be reached by
+    "running"/pushing), this rewards the rotation of the passive WHEELS = true
+    rolling glide. Independent of any command (the slope task has a zero
+    command: the glide comes from gravity). Capped at ``cap_speed`` (m/s of
+    rolling speed) -> NO incentive to accelerate beyond it; zero if the wheels
+    go backwards (climbing). NaN-safe.
     """
     asset: Entity = env.scene["robot"]
     lf, _ = asset.find_joints("passive_LF_?wheel")
@@ -1110,7 +1111,7 @@ def wheel_glide_reward(
     rf, _ = asset.find_joints("passive_RF_?wheel")
     rr, _ = asset.find_joints("passive_RR_?wheel")
     vel = asset.data.joint_vel
-    # Les 4 roues tournent en positif pour l'avant (cf. wheel_speed_reward).
+    # All 4 wheels spin positive when moving forward (cf. wheel_speed_reward).
     omega = (vel[:, lf[0]] + vel[:, lr[0]] + vel[:, rf[0]] + vel[:, rr[0]]) / 4.0
     speed = torch.nan_to_num(omega * wheel_radius, nan=0.0, posinf=0.0, neginf=0.0)
     return torch.clamp(speed, min=0.0, max=cap_speed)
@@ -1181,19 +1182,19 @@ def crouch_height_target(
     hold_lo: float = 0.375,
     hold_hi: float = 0.625,
 ) -> torch.Tensor:
-    """Cible de hauteur du tronc « en trapèze » le long de la phase [0,1).
+    """"Trapezoidal" trunk height target along the phase [0,1).
 
-    phase ∈ [0, hold_lo)      : descente   height_high -> height_low
-    phase ∈ [hold_lo, hold_hi): palier      height_low   (la glisse accroupie)
-    phase ∈ [hold_hi, 1.0)    : remontée    height_low  -> height_high
+    phase ∈ [0, hold_lo)      : descent    height_high -> height_low
+    phase ∈ [hold_lo, hold_hi): plateau    height_low   (the crouched glide)
+    phase ∈ [hold_hi, 1.0)    : rise       height_low  -> height_high
 
     Args:
-        phase: (B,) phase par env, dans [0, 1).
-        height_low: hauteur du tronc accroupi (m).
-        height_high: hauteur du tronc debout (m).
-        hold_lo, hold_hi: bornes du palier bas en fraction de phase.
+        phase: (B,) phase per env, in [0, 1).
+        height_low: trunk height when crouched (m).
+        height_high: trunk height when standing (m).
+        hold_lo, hold_hi: bounds of the low plateau, as a phase fraction.
     Returns:
-        (B,) hauteur-cible en mètres.
+        (B,) target height in metres.
     """
     descend = phase < hold_lo
     hold = (phase >= hold_lo) & (phase < hold_hi)
@@ -1219,10 +1220,10 @@ def crouch_glide_reward_from_values(
     hold_hi: float = 0.625,
     std: float = 0.02,
 ) -> torch.Tensor:
-    """Récompense gaussienne du suivi de la cible de hauteur (fonction pure).
+    """Gaussian reward for tracking the height target (pure function).
 
-    Décode la phase depuis [cos, sin] puis compare la hauteur mesurée à la
-    cible-trapèze. Retourne exp(-((h - cible)/std)^2) ∈ (0, 1].
+    Decodes the phase from [cos, sin], then compares the measured height with
+    the trapezoidal target. Returns exp(-((h - target)/std)^2) ∈ (0, 1].
     """
     phase = (torch.atan2(cmd_sin, cmd_cos) / (2 * torch.pi)) % 1.0
     target = crouch_height_target(phase, height_low, height_high, hold_lo, hold_hi)
@@ -1239,10 +1240,10 @@ def crouch_glide_height_by_phase(
     std: float = 0.02,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Reward principale : suit la cible de hauteur du tronc le long de la phase.
+    """Main reward: track the trunk height target along the phase.
 
-    La hauteur du CoM est calculée comme dans `com_height_target` (world z moins
-    l'origine du terrain, nan->0). La phase provient de la commande GroundPick.
+    The CoM height is computed as in `com_height_target` (world z minus the
+    terrain origin, nan->0). The phase comes from the GroundPick command.
     """
     asset: Entity = env.scene[asset_cfg.name]
     com_height = torch.nan_to_num(
@@ -1260,10 +1261,10 @@ def forward_speed_reward(
     vel_ref: float = 0.2,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Récompense la vitesse avant du tronc (conserver l'élan / ne pas freiner).
+    """Reward the trunk's forward speed (keep the momentum / do not brake).
 
-    Indépendante de la commande (la commande porte la phase, pas la vitesse).
-    tanh(clamp(vx, 0)/vel_ref) → sature à ~1, ne récompense jamais reculer.
+    Independent of the command (which carries the phase, not the speed).
+    tanh(clamp(vx, 0)/vel_ref) → saturates at ~1, never rewards moving back.
     """
     asset: Entity = env.scene[asset_cfg.name]
     vx = asset.data.root_link_lin_vel_b[:, 0]
@@ -1276,12 +1277,12 @@ def crouch_pose_blend(
     hold_end: float,
     rise_end: float,
 ) -> torch.Tensor:
-    """Blend 0..1 le long de la phase [0,1) — 0 = pose debout, 1 = pose accroupie.
+    """Blend 0..1 along the phase [0,1) — 0 = standing pose, 1 = crouched pose.
 
-    [0, descent_end)      : 0 -> 1  (se baisser)
-    [descent_end, hold_end): 1      (bas / accroupi)
-    [hold_end, rise_end)  : 1 -> 0  (se lever)
-    [rise_end, 1.0)       : 0       (haut / debout, repos)
+    [0, descent_end)      : 0 -> 1  (go down)
+    [descent_end, hold_end): 1      (low / crouched)
+    [hold_end, rise_end)  : 1 -> 0  (get up)
+    [rise_end, 1.0)       : 0       (high / standing, rest)
     """
     b = torch.zeros_like(phase)
     descend = phase < descent_end
@@ -1389,12 +1390,12 @@ def crouch_forward_lean(
     rise_end: float = 0.60,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("trunk_base",)),
 ) -> torch.Tensor:
-    """Léger penché AVANT du tronc pendant l'accroupi (gaté par le blend crouch).
+    """Slight FORWARD trunk lean while crouched (gated by the crouch blend).
 
-    Contre la bascule arrière induite par la flexion rapide des hanches. Proxy de
-    pitch = projected_gravity_b[:,0] (positif = vers l'avant, vérifié). La porte
-    (blend) vaut 1 pendant descente+bas, 0 debout → ne biaise QUE l'accroupi.
-    target_pitch petit = "de très peu".
+    Counters the backward tipping caused by flexing the hips quickly. Pitch
+    proxy = projected_gravity_b[:,0] (positive = forward, verified). The gate
+    (blend) is 1 during descent+low and 0 when standing → biases ONLY the
+    crouch. Small target_pitch = "just a touch".
     """
     asset: Entity = env.scene[asset_cfg.name]
     cmd = env.command_manager.get_command(command_name)
@@ -1563,9 +1564,9 @@ def neck_joint_pos_l2(
     SceneEntityCfg singleton is reused across robots with different joint layouts
     (e.g. walk robot vs rollers robot where passive wheels shift neck indices).
 
-    ``pattern`` sélectionne les joints comptés (défaut : toute la nuque + la tête).
-    La tâche spin passe un motif qui EXCLUT `head_yaw`, pour laisser la tête servir
-    de volant d'inertie au lancement de la rotation.
+    ``pattern`` selects the joints that count (default: the whole neck + head).
+    The spin task passes a pattern that EXCLUDES `head_yaw`, so the head can act
+    as a flywheel when launching the rotation.
     """
     asset: Entity = env.scene[asset_cfg.name]
     # Exclude passive_* joints (backlash hinges also contain "neck"/"head").
@@ -2580,12 +2581,12 @@ def phase_pose_blend(
     hold_end: float,
     rise_end: float,
 ) -> torch.Tensor:
-    """Blend 0..1 le long de la phase [0,1) — 0 = pose STAND, 1 = pose DOWN.
+    """Blend 0..1 along the phase [0,1) — 0 = STAND pose, 1 = DOWN pose.
 
-    [0, descent_end)       : 0 -> 1  (se baisser)
-    [descent_end, hold_end): 1       (bas)
-    [hold_end, rise_end)   : 1 -> 0  (se lever)
-    [rise_end, 1.0)        : 0       (haut / repos)
+    [0, descent_end)       : 0 -> 1  (go down)
+    [descent_end, hold_end): 1       (low)
+    [hold_end, rise_end)   : 1 -> 0  (get up)
+    [rise_end, 1.0)        : 0       (high / rest)
     """
     b = torch.zeros_like(phase)
     descend = phase < descent_end
@@ -2606,14 +2607,14 @@ def kick_pose_target(
     kick_end: float,
     return_end: float,
 ) -> torch.Tensor:
-    """Cible articulaire interpolée d'un geste de shoot à 4 keyframes.
+    """Interpolated joint target of a 4-keyframe kick.
 
-    phase (B,) ∈ [0,1). stand/back/forward (k,) ou (1,k). Retour (B,k).
+    phase (B,) ∈ [0,1). stand/back/forward (k,) or (1,k). Returns (B,k).
 
-    [0, windup_end)        STAND   -> BACK     (armement)
-    [windup_end, kick_end) BACK    -> FORWARD  (frappe sèche)
-    [kick_end, return_end) FORWARD -> STAND    (retour)
-    [return_end, 1.0)      STAND             (repos)
+    [0, windup_end)        STAND   -> BACK     (wind-up)
+    [windup_end, kick_end) BACK    -> FORWARD  (sharp strike)
+    [kick_end, return_end) FORWARD -> STAND    (return)
+    [return_end, 1.0)      STAND             (rest)
     """
     p = phase.unsqueeze(-1)  # (B,1)
 
@@ -2626,7 +2627,7 @@ def kick_pose_target(
 
     seg1 = interp(stand, back, s1)
     seg2 = interp(back, forward, s2)
-    seg3 = interp(forward, stand, s3)  # à s3=1 (phase>=return_end) => STAND
+    seg3 = interp(forward, stand, s3)  # at s3=1 (phase>=return_end) => STAND
 
     out = seg1
     out = torch.where(p >= windup_end, seg2, out)
@@ -2646,12 +2647,12 @@ def _kick_pose_error(
     return_end: float,
     joint_names: Optional[list] = None,
 ):
-    """(cur, target) pour le geste de shoot, joints résolus PAR NOM.
+    """(cur, target) for the kick, joints resolved BY NAME.
 
-    Les 3 poses partagent les mêmes clés (14 joints). L'ordre des noms est
-    donné par `stand_pose` (ou par `joint_names` si fourni — un sous-ensemble
-    des clés, ex. jambe droite + cou d'un côté, jambe gauche de l'autre, pour
-    appliquer des std différents au geste vs à la jambe d'appui).
+    The 3 poses share the same keys (14 joints). The name order is given by
+    `stand_pose` (or by `joint_names` if provided — a subset of the keys, e.g.
+    right leg + neck on one side, left leg on the other, to apply different
+    stds to the gesture and to the support leg).
     """
     if not stand_pose:
         raise ValueError("_kick_pose_error requires a non-empty stand_pose dict")
@@ -2686,12 +2687,12 @@ def kick_pose_track(
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     joint_names: Optional[list] = None,
 ) -> torch.Tensor:
-    """Gaussienne sur la pose articulaire vs cible interpolée du shoot.
+    """Gaussian on the joint pose vs the interpolated kick target.
 
-    Reward directif et symétrique : chaque phase impose la config articulaire
-    exacte. Résolution PAR NOM. `joint_names` restreint l'évaluation à un
-    sous-ensemble (ex. jambe droite + cou tracés serré, jambe gauche d'appui
-    tracée lâche pour la laisser équilibrer).
+    Directive and symmetric reward: every phase imposes the exact joint
+    configuration. Resolved BY NAME. `joint_names` restricts the evaluation to a
+    subset (e.g. right leg + neck tracked tightly, left support leg tracked
+    loosely so it can balance).
     """
     cur, target = _kick_pose_error(
         env, asset_cfg, command_name, stand_pose or {}, back_pose or {},
@@ -2712,7 +2713,7 @@ def kick_pose_track_l1(
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     joint_names: Optional[list] = None,
 ) -> torch.Tensor:
-    """Bootstrap L1 vers la cible interpolée (gradient constant, pénalité<=0)."""
+    """L1 bootstrap towards the interpolated target (constant gradient, penalty<=0)."""
     cur, target = _kick_pose_error(
         env, asset_cfg, command_name, stand_pose or {}, back_pose or {},
         forward_pose or {}, windup_end, kick_end, return_end, joint_names,
@@ -2725,12 +2726,12 @@ def kick_engagement(
     windup_end: float,
     return_end: float,
 ) -> torch.Tensor:
-    """Gate d'engagement du geste ∈ [0,1] (pur) — pour pondérer les rewards
-    d'équilibre unipède qui ne doivent s'appliquer que hors du repos STAND.
+    """Gesture engagement gate ∈ [0,1] (pure) — weights the one-legged balance
+    rewards that must only apply outside the STAND rest.
 
-    [0, windup_end)        : 0 -> 1  (montée pendant l'armement)
-    [windup_end, return_end): 1       (phase de frappe = appui unipède attendu)
-    [return_end, 1.0)      : 0        (repos STAND, appui bipède, CoM centré OK)
+    [0, windup_end)        : 0 -> 1  (rises during the wind-up)
+    [windup_end, return_end): 1       (strike phase = one-legged support expected)
+    [return_end, 1.0)      : 0        (STAND rest, two-legged, centred CoM is fine)
     """
     g = torch.zeros_like(phase)
     ramp = phase < windup_end
@@ -2748,16 +2749,16 @@ def com_over_support_foot(
     windup_end: float = 0.35,
     return_end: float = 0.75,
 ) -> torch.Tensor:
-    """Reward gaussien : projection horizontale du CoM proche du pied d'appui,
-    gaté sur la phase de frappe (kick_engagement).
+    """Gaussian reward: horizontal CoM projection close to the support foot,
+    gated on the strike phase (kick_engagement).
 
-    Apprend le transfert latéral du poids sur le pied d'appui (support). Sans
-    ça, un geste à un pied issu de poses relevées en appui bipède garde le CoM
-    centré entre les deux pieds → bascule et chute dès que l'autre pied se lève.
-    Au repos STAND le gate est 0 (appui bipède, CoM centré autorisé).
+    Teaches the lateral weight transfer onto the support foot. Without it, a
+    one-footed gesture derived from poses recorded on two feet keeps the CoM
+    centred between them → tips over and falls as soon as the other foot lifts.
+    At STAND rest the gate is 0 (two-legged support, centred CoM allowed).
 
-    `asset_cfg` doit cibler le site du pied d'appui (ex. site_names=["left_foot"]).
-    `std` en mètres (rayon de tolérance CoM↔pied, ~taille du pied).
+    `asset_cfg` must target the support foot site (e.g. site_names=["left_foot"]).
+    `std` in metres (CoM↔foot tolerance radius, ~foot size).
     """
     asset: Entity = env.scene[asset_cfg.name]
     com_xy = asset.data.root_com_pos_w[:, :2]
@@ -2782,11 +2783,11 @@ def _phase_pose_error(
     rise_end: float,
     source_pose: Optional[dict] = None,
 ):
-    """(cur, target) pour la pose interpolée par la phase, résolue PAR NOM.
+    """(cur, target) for the phase-interpolated pose, resolved BY NAME.
 
-    Cible = source + blend(phase)·(target_pose - source), source = STAND
-    (`source_pose` si fourni, sinon le DEFAULT/HOME du modèle). blend ∈ [0,1]
-    (0 = STAND, 1 = target_pose) via `phase_pose_blend`.
+    Target = source + blend(phase)·(target_pose - source), source = STAND
+    (`source_pose` if provided, otherwise the model's DEFAULT/HOME). blend ∈
+    [0,1] (0 = STAND, 1 = target_pose) through `phase_pose_blend`.
     """
     if not target_pose:
         raise ValueError("_phase_pose_error requires a non-empty target_pose dict")
@@ -2825,11 +2826,11 @@ def phase_pose_track(
     rise_end: float = 0.65,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Gaussienne sur la pose articulaire vs cible interpolée STAND<->DOWN.
+    """Gaussian on the joint pose vs the interpolated STAND<->DOWN target.
 
-    Reward directif : indique la config articulaire exacte à chaque phase. Se
-    relever (cible → STAND) est récompensé exactement comme se baisser (cible →
-    DOWN) — symétrique par construction. Résolution PAR NOM.
+    Directive reward: gives the exact joint configuration at every phase.
+    Getting up (target → STAND) is rewarded exactly like going down (target →
+    DOWN) — symmetric by construction. Resolved BY NAME.
     """
     cur, target = _phase_pose_error(
         env, asset_cfg, command_name, target_pose or {},
@@ -2848,10 +2849,10 @@ def phase_pose_track_l1(
     rise_end: float = 0.65,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Bootstrap L1 vers la cible interpolée (pénalité négative).
+    """L1 bootstrap towards the interpolated target (negative penalty).
 
-    Gradient constant partout — donne une direction vers la cible même quand la
-    gaussienne ci-dessus a saturé à ~0 loin de la cible.
+    Constant gradient everywhere — gives a direction towards the target even
+    when the Gaussian above has saturated at ~0 far from it.
     """
     cur, target = _phase_pose_error(
         env, asset_cfg, command_name, target_pose or {},
@@ -2960,18 +2961,18 @@ def ground_pick_return_upright(
 
 
 # --------------------------------------------------------------------------- #
-# Ground-pick : gating de phase SEGMENTÉ (durées descente/palier/remontée/repos #
-# indépendantes, au lieu de la pondération sinusoïdale max(0,±sin)).            #
+# Ground-pick: SEGMENTED phase gating (independent descent/plateau/rise/rest    #
+# durations, instead of the sinusoidal weighting max(0,±sin)).                  #
 #   down-gate  = phase_pose_blend(phase, descent_end, hold_end, rise_end)       #
-#               0 (haut) -> 1 (descente) -> 1 (palier bas) -> 0 (remontée/repos) #
+#               0 (high) -> 1 (descent) -> 1 (low plateau) -> 0 (rise/rest)      #
 #   up-gate    = phase_rise_gate(phase, hold_end, rise_end)                      #
-#               0 avant la remontée -> 0..1 (remontée) -> 1 (repos debout)       #
+#               0 before the rise -> 0..1 (rise) -> 1 (standing rest)            #
 # --------------------------------------------------------------------------- #
 def phase_rise_gate(
     phase: torch.Tensor, hold_end: float, rise_end: float
 ) -> torch.Tensor:
-    """Gate montante pour le RETOUR : 0 avant hold_end, 0->1 sur [hold_end,
-    rise_end), 1 après (repos debout)."""
+    """Rising gate for the RETURN: 0 before hold_end, 0->1 over [hold_end,
+    rise_end), 1 afterwards (standing rest)."""
     g = torch.zeros_like(phase)
     rising = (phase >= hold_end) & (phase < rise_end)
     g = torch.where(rising, (phase - hold_end) / (rise_end - hold_end), g)
@@ -2994,7 +2995,7 @@ def mouth_ground_proximity_phased(
     hold_end: float = 0.35,
     rise_end: float = 0.60,
 ) -> torch.Tensor:
-    """mouth_ground_proximity gaté par la down-gate segmentée (descente+palier)."""
+    """mouth_ground_proximity gated by the segmented down-gate (descent+plateau)."""
     asset = env.scene[asset_cfg.name]
     mouth_z = asset.data.site_pos_w[:, asset_cfg.site_ids[0], 2]
     proximity = torch.exp(-((mouth_z - target_height) / std) ** 2)
@@ -3010,7 +3011,7 @@ def mouth_perpendicular_phased(
     hold_end: float = 0.35,
     rise_end: float = 0.60,
 ) -> torch.Tensor:
-    """mouth_perpendicular_to_ground gaté par la down-gate segmentée."""
+    """mouth_perpendicular_to_ground gated by the segmented down-gate."""
     asset = env.scene[asset_cfg.name]
     q = asset.data.site_quat_w[:, asset_cfg.site_ids[0], :]
     w, qx, qy, qz = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
@@ -3029,7 +3030,7 @@ def ground_pick_return_pose_phased(
     hold_end: float = 0.35,
     rise_end: float = 0.60,
 ) -> torch.Tensor:
-    """ground_pick_return_pose gaté par la up-gate segmentée (remontée+repos)."""
+    """ground_pick_return_pose gated by the segmented up-gate (rise+rest)."""
     asset = env.scene[asset_cfg.name]
     joint_pos = _servo_joint_pos(env, asset)
     default_pos = _servo_default_joint_pos(env, asset)
@@ -3049,7 +3050,7 @@ def ground_pick_return_upright_phased(
     hold_end: float = 0.35,
     rise_end: float = 0.60,
 ) -> torch.Tensor:
-    """ground_pick_return_upright gaté par la up-gate segmentée."""
+    """ground_pick_return_upright gated by the segmented up-gate."""
     asset: Entity = env.scene[asset_cfg.name]
     quat = asset.data.root_link_quat_w
     tilt_sq = 2.0 * (quat[:, 1] ** 2 + quat[:, 2] ** 2)
@@ -3065,12 +3066,12 @@ def neck_vel_descent_penalty(
     joint_indices: Optional[list] = None,
     hold_end: float = 0.35,
 ) -> torch.Tensor:
-    """Pénalise la vitesse des joints du cou pendant la DESCENTE+palier (freine le
-    piqué de la tête).
+    """Penalise the neck joint speed during DESCENT+plateau (slows down the
+    head's dive).
 
-    Coût = mean(joint_vel²) sur les joints donnés, gaté à 1 pour phase < hold_end
-    (descente + palier bas) et 0 ensuite (remontée + repos) -> ne gêne PAS le
-    relever du cou. Retourne un coût positif ; à utiliser avec un poids négatif.
+    Cost = mean(joint_vel²) over the given joints, gated to 1 for phase <
+    hold_end (descent + low plateau) and 0 afterwards (rise + rest) -> does NOT
+    hinder raising the neck. Returns a positive cost; use a negative weight.
     """
     asset = env.scene[asset_cfg.name]
     vel = _servo_joint_vel(env, asset)
@@ -3088,8 +3089,8 @@ def sample_mouth_payload(
     min_kg: float = 0.01,
     max_kg: float = 0.04,
 ) -> None:
-    """Event de reset : tire une masse d'objet 'tenu dans la bouche' par env (kg),
-    stockée sur env._mouth_payload_kg. Utilisée par apply_mouth_payload_force."""
+    """Reset event: draw the mass of an object "held in the mouth" per env (kg),
+    stored in env._mouth_payload_kg. Used by apply_mouth_payload_force."""
     buf = getattr(env, "_mouth_payload_kg", None)
     if buf is None:
         buf = torch.zeros(env.num_envs, device=env.device)
@@ -3109,20 +3110,20 @@ def apply_mouth_payload_force(
     ramp: float = 0.05,
     gravity: float = 9.81,
 ) -> torch.Tensor:
-    """Hook par-step (utilisé comme reward de poids 0) : applique le POIDS de
-    l'objet tenu dans la bouche comme force externe verticale au mouth_tip, gaté
-    sur la remontée (phase >= hold_end, rampe rapide au moment du 'grab').
+    """Per-step hook (used as a zero-weight reward): applies the WEIGHT of the
+    object held in the mouth as a vertical external force at mouth_tip, gated on
+    the rise (phase >= hold_end, quick ramp at the moment of the grab).
 
-    Émule une masse ponctuelle au bout de la bouche pendant le relever : la force
-    m·g est appliquée au CoM du corps + le couple (p_mouth - p_com) × F, ce qui
-    équivaut à l'appliquer au mouth_tip (bon bras de levier pour le cou). Retourne
-    0 (ce n'est pas une vraie récompense — juste le hook d'application)."""
+    Emulates a point mass at the tip of the mouth while getting up: the force
+    m·g is applied at the body CoM + the torque (p_mouth - p_com) × F, which is
+    equivalent to applying it at mouth_tip (correct lever arm for the neck).
+    Returns 0 (not a real reward — just the hook that applies the force)."""
     asset: Entity = env.scene[asset_cfg.name]
     payload = getattr(env, "_mouth_payload_kg", None)
     if payload is None:
         return torch.zeros(env.num_envs, device=env.device)
     phase = _gp_phase(env, command_name)
-    gate = ((phase - hold_end) / ramp).clamp(0.0, 1.0)  # 0 avant grab -> 1 après
+    gate = ((phase - hold_end) / ramp).clamp(0.0, 1.0)  # 0 before the grab -> 1 after
     fz = -(gate * payload) * gravity                     # (N,) force verticale (bas)
 
     bid = int(asset_cfg.body_ids[0])
@@ -3502,16 +3503,16 @@ def com_range_curriculum(
 
 
 def slope_move_masks(distance: "torch.Tensor", size_x: float):
-    """Masques de promotion/rétrogradation du curriculum de pente.
+    """Promotion/demotion masks of the slope curriculum.
 
-    move_up   : a parcouru plus de 40% de la tuile → il a dévalé la rampe,
-                on la rend plus raide. Aligné sur la termination
-                terrain_edge_reached (~3.8 m, threshold_fraction=0.95 par
-                défaut sur size_x=8.0), qui termine l'épisode avant le seuil
-                de moitié (4.0 m) — sans cet alignement un traverseur réussi
-                n'est jamais promu.
-    move_down : a à peine avancé (< 20% de la tuile) → chute/blocage précoce,
-                on adoucit la rampe.
+    move_up   : covered more than 40% of the tile → it went down the ramp, so
+                make it steeper. Aligned with the terrain_edge_reached
+                termination (~3.8 m, default threshold_fraction=0.95 of
+                size_x=8.0), which ends the episode before the halfway mark
+                (4.0 m) — without this alignment a successful run is never
+                promoted.
+    move_down : barely moved (< 20% of the tile) → early fall/block, so make
+                the ramp gentler.
     """
     move_up = distance > size_x * 0.4
     move_down = (distance < size_x * 0.2) & (~move_up)
@@ -3519,9 +3520,9 @@ def slope_move_masks(distance: "torch.Tensor", size_x: float):
 
 
 def terrain_levels_slope(env: ManagerBasedRlEnv, env_ids: torch.Tensor) -> torch.Tensor:
-    """Curriculum de raideur pour roller_slope (pas de vitesse commandée).
+    """Steepness curriculum for roller_slope (no commanded velocity).
 
-    Progression basée sur la distance en x parcourue depuis l'origine de spawn.
+    Progress is based on the distance in x covered from the spawn origin.
     """
     asset = env.scene["robot"]
     terrain = env.scene.terrain
@@ -5865,7 +5866,7 @@ def ball_kick_aim_error(
     collects cos(20 deg) = 94% of the forward payoff. A policy trained without
     an aim term leaves ~20 deg off and misses the narrow squares.
 
-    Measured (right-foot policy, escena_rayuela.xml, ball launched from HOME):
+    Measured (right-foot policy, hopscotch_scene.xml, ball launched from HOME):
     the angle of the ball's velocity AT EXIT matches the angle of the line to
     where it comes to rest within 1.5-3 deg, so the roll is straight and the
     error is entirely in the kick — an instantaneous velocity term is the
@@ -5914,7 +5915,7 @@ def ball_speed_gaussian_to_command(
 
     The relative std keeps the demanded PRECISION the same across a wide
     range (25% of 0.3 and 25% of 2.5), which is also what the deployment
-    cares about — a casilla is a fixed fraction of the throw, not a fixed
+    cares about — a square is a fixed fraction of the throw, not a fixed
     number of m/s.
 
     This term alone has almost no gradient before the kick exists (a still
@@ -6177,16 +6178,16 @@ def ball_vel_in_base(
 
 
 # --------------------------------------------------------------------------- #
-# Tâche SPIN — rotation rapide sur place sur rollers                            #
+# SPIN task — fast on-the-spot rotation on rollers                              #
 # --------------------------------------------------------------------------- #
-# Enveloppe de phase : la commande du slot bouton porte une phase, qui pilote
-# une VITESSE DE LACET cible en trapèze (et non une pose comme le crouch).
-#   [0, accel_end)        0.5 s   0 -> rate_max    (lancement)
-#   [accel_end, hold_end) 1.6 s   rate_max         (régime)
-#   [hold_end, brake_end) 0.5 s   rate_max -> 0    (freinage)
-#   [brake_end, 1.0)      1.4 s   0                (repos debout)
-# Aire sous l'enveloppe sur un cycle = 2.1 * SPIN_RATE_MAX rad. À 3.0 rad/s :
-# 2.1 * 3.0 = 6.3 rad ~ 1 tour (et non ~2, comme avec l'ancienne cible 6.0).
+# Phase envelope: the command in the button slot carries a phase, which drives
+# a trapezoidal target YAW RATE (not a pose, as in the crouch).
+#   [0, accel_end)        0.5 s   0 -> rate_max    (launch)
+#   [accel_end, hold_end) 1.6 s   rate_max         (steady state)
+#   [hold_end, brake_end) 0.5 s   rate_max -> 0    (braking)
+#   [brake_end, 1.0)      1.4 s   0                (standing rest)
+# Area under the envelope over one cycle = 2.1 * SPIN_RATE_MAX rad. At 3.0 rad/s:
+# 2.1 * 3.0 = 6.3 rad ~ 1 turn (not ~2, as with the former 6.0 target).
 SPIN_PERIOD = 4.0
 SPIN_RATE_MAX = 3.0
 SPIN_ACCEL_END = 0.125
@@ -6201,7 +6202,7 @@ def spin_rate_by_phase(
     hold_end: float = SPIN_HOLD_END,
     brake_end: float = SPIN_BRAKE_END,
 ) -> torch.Tensor:
-    """Vitesse de lacet cible (rad/s, positive = anti-horaire) le long de la phase."""
+    """Target yaw rate (rad/s, positive = counter-clockwise) along the phase."""
     w = torch.zeros_like(phase)
     accel = phase < accel_end
     w = torch.where(accel, rate_max * phase / accel_end, w)
@@ -6221,17 +6222,17 @@ def spin_gate_by_phase(
     hold_end: float = SPIN_HOLD_END,
     brake_end: float = SPIN_BRAKE_END,
 ) -> torch.Tensor:
-    """Porte de shaping dans [0,1] = enveloppe normalisée.
+    """Shaping gate in [0,1] = normalised envelope.
 
-    Vaut 0 sur tout le segment de repos : les amorces (ciseau des jambes,
-    différentiel des roues) ne s'appliquent que pendant lancement + régime, donc
-    le robot revient en station neutre avant de rendre la main à la policy roller.
+    Zero over the whole rest segment: the primers (leg scissor, wheel
+    differential) only apply during launch + steady state, so the robot returns
+    to a neutral stance before handing control back to the roller policy.
     """
     return spin_rate_by_phase(phase, rate_max, accel_end, hold_end, brake_end) / rate_max
 
 
 def spin_phase_from_command(cmd: torch.Tensor) -> torch.Tensor:
-    """Récupère la phase [0,1) depuis la commande [cos(2πφ), sin(2πφ), 0] du slot."""
+    """Recover the phase [0,1) from the slot's command [cos(2πφ), sin(2πφ), 0]."""
     return (torch.atan2(cmd[:, 1], cmd[:, 0]) / (2 * torch.pi)) % 1.0
 
 
@@ -6262,7 +6263,7 @@ def _spin_gate(
 def spin_rate_reward_from_values(
     omega_z: torch.Tensor, omega_target: torch.Tensor, std: float
 ) -> torch.Tensor:
-    """Gaussienne sur l'erreur de vitesse de lacet (fonction pure, testable)."""
+    """Gaussian on the yaw rate error (pure function, testable)."""
     return torch.exp(-(((omega_z - omega_target) / std) ** 2))
 
 
@@ -6276,11 +6277,11 @@ def spin_rate_track(
     brake_end: float = SPIN_BRAKE_END,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Objectif principal du spin : suivre la vitesse de lacet cible ω*(φ).
+    """Main objective of the spin: track the target yaw rate ω*(φ).
 
-    ω_z est pris en repère corps (c'est ce que voit le gyro de l'IMU, donc ce que
-    la policy observe). Une rotation dans le mauvais sens est plus punie que
-    l'immobilité, la gaussienne étant centrée sur une cible positive.
+    ω_z is taken in the body frame (what the IMU gyro sees, hence what the policy
+    observes). Rotating the wrong way is punished more than standing still, since
+    the Gaussian is centred on a positive target.
     """
     asset: Entity = env.scene[asset_cfg.name]
     omega_z = asset.data.root_link_ang_vel_b[:, 2]
@@ -6297,16 +6298,16 @@ def spin_rate_l1(
     brake_end: float = SPIN_BRAKE_END,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Bootstrap L1 : gradient constant vers la cible même quand la gaussienne
-    de `spin_rate_track` sature loin de la cible. À utiliser avec un poids
-    POSITIF (la valeur retournée est déjà négative)."""
+    """L1 bootstrap: constant gradient towards the target even where the Gaussian
+    of `spin_rate_track` saturates far from it. Use a POSITIVE weight (the
+    returned value is already negative)."""
     asset: Entity = env.scene[asset_cfg.name]
     omega_z = asset.data.root_link_ang_vel_b[:, 2]
     target = _spin_target_rate(env, command_name, rate_max, accel_end, hold_end, brake_end)
     return -torch.abs(omega_z - target)
 
 
-SPIN_LAUNCH_DRIFT_SCALE = 0.2  # atténuation du coût de dérive pendant le lancement
+SPIN_LAUNCH_DRIFT_SCALE = 0.2  # how much the drift cost is attenuated during launch
 
 
 def spin_stay_in_place(
@@ -6316,22 +6317,22 @@ def spin_stay_in_place(
     accel_end: float = SPIN_ACCEL_END,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Coût ‖v_xy‖² du tronc : tourner SUR PLACE, et tuer l'élan d'entrée.
+    """Cost ‖v_xy‖² of the trunk: spin ON THE SPOT, and kill the entry momentum.
 
-    Pas d'état de référence (contrairement à une dérive mesurée depuis le reset),
-    donc reste valide sur les 5 cycles d'un épisode. À utiliser avec un poids
-    NÉGATIF.
+    No reference state (unlike a drift measured since the reset), so it stays
+    valid over the 5 cycles of an episode. Use a NEGATIVE weight.
 
-    ATTÉNUÉ PENDANT LE LANCEMENT : sur `[0, accel_end)` le robot doit pousser au
-    sol pour s'injecter du moment angulaire, et l'état d'entrée lui donne jusqu'à
-    0.3 m/s qu'il est censé CONVERTIR en rotation. Facturer la translation à plein
-    tarif à cet instant s'oppose donc directement à l'objectif. Le coût est
-    multiplié par `launch_scale` sur ce seul segment, et vaut plein tarif ensuite
-    (régime, freinage, repos) où « sur place » est le vrai critère.
+    ATTENUATED DURING THE LAUNCH: over `[0, accel_end)` the robot has to push
+    against the ground to inject angular momentum, and the entry state gives it
+    up to 0.3 m/s that it is supposed to CONVERT into rotation. Charging the full
+    price for translation at that moment directly opposes the objective. The cost
+    is multiplied by `launch_scale` on that segment only, and is at full price
+    afterwards (steady state, braking, rest), where "on the spot" is the real
+    criterion.
 
-    Contrairement aux autres amorces du spin, ce terme n'est PAS éteint par
-    `spin_gate_by_phase` : pendant le repos on veut justement qu'il reste plein,
-    puisque c'est là que le robot doit être immobile.
+    Unlike the other spin primers, this term is NOT switched off by
+    `spin_gate_by_phase`: during the rest we do want it at full strength, since
+    that is when the robot must be still.
     """
     asset: Entity = env.scene[asset_cfg.name]
     v_xy = asset.data.root_link_lin_vel_b[:, :2]
@@ -6346,21 +6347,22 @@ def spin_stay_in_place(
     return cost * scale
 
 
-# Demi-voie mesurée sur le modèle rollers (pose HOME, sites left_foot/right_foot) :
-# 0.0499 m, contre 0.03 m estimé au spec. Conséquence mécanique de SPIN_RATE_MAX
-# (A1) : différentiel attendu = 2*SPIN_RATE_MAX*demi_voie/r, r = 0.0175 m.
-# À l'ancienne cible 6.0 rad/s : 2*6.0*0.0499/0.0175 = 34.2 rad/s (retenu comme
-# 34.0, soit +71% par rapport aux 20.0 estimés au spec -> seuil de 30% dépassé).
-# À la nouvelle cible 3.0 rad/s : 2*3.0*0.0499/0.0175 = 17.1 rad/s. Laisser 34.0
-# ici plafonnerait le terme à tanh(17.1/34) = 0.47 de son propre maximum, ce qui
-# affaiblirait exactement le shaping qu'on veut renforcer (cf. spin_stay_in_place).
-SPIN_WHEEL_OMEGA_SCALE = 17.0  # rad/s ; recalibré sur la demi-voie mesurée et SPIN_RATE_MAX = 3.0
+# Half track width measured on the rollers model (HOME pose, sites
+# left_foot/right_foot): 0.0499 m, against 0.03 m estimated in the spec. A
+# mechanical consequence of SPIN_RATE_MAX (A1): expected differential =
+# 2*SPIN_RATE_MAX*half_track/r, r = 0.0175 m. At the former 6.0 rad/s target:
+# 2*6.0*0.0499/0.0175 = 34.2 rad/s (kept as 34.0, i.e. +71% over the 20.0
+# estimated in the spec -> 30% threshold exceeded). At the new 3.0 rad/s target:
+# 2*3.0*0.0499/0.0175 = 17.1 rad/s. Leaving 34.0 here would cap the term at
+# tanh(17.1/34) = 0.47 of its own maximum, weakening exactly the shaping we want
+# to strengthen (cf. spin_stay_in_place).
+SPIN_WHEEL_OMEGA_SCALE = 17.0  # rad/s; recalibrated on the measured half track and SPIN_RATE_MAX = 3.0
 
 
 def spin_wheel_differential_from_values(
     diff: torch.Tensor, gate: torch.Tensor, omega_scale: float
 ) -> torch.Tensor:
-    """Fonction pure : tanh du différentiel de roues, portée par gate, clampée ≥ 0."""
+    """Pure function: tanh of the wheel differential, gated, clamped ≥ 0."""
     return gate * torch.tanh(torch.clamp(diff, min=0.0) / omega_scale)
 
 
@@ -6373,11 +6375,12 @@ def spin_wheel_differential(
     hold_end: float = SPIN_HOLD_END,
     brake_end: float = SPIN_BRAKE_END,
 ) -> torch.Tensor:
-    """Récompense la rotation EN ROULEMENT (et non en patinage).
+    """Reward ROLLING rotation (as opposed to skidding).
 
-    Pour un spin anti-horaire, le patin gauche recule et le droit avance ; les 4
-    roues tournant positif en marche avant, cela donne ω_D − ω_G > 0. Le tanh
-    sature à `omega_scale` pour éviter la course à la vitesse de roue.
+    For a counter-clockwise spin the left skate moves back and the right one
+    forward; since all 4 wheels turn positive when moving forward, that gives
+    ω_R − ω_L > 0. The tanh saturates at `omega_scale` to avoid a race for wheel
+    speed.
     """
     asset: Entity = env.scene["robot"]
     lf_ids, _ = asset.find_joints("passive_LF_?wheel")
@@ -6403,10 +6406,10 @@ def spin_grounded(
     hold_end: float = SPIN_HOLD_END,
     brake_end: float = SPIN_BRAKE_END,
 ) -> torch.Tensor:
-    """Les deux lames au sol pendant le spin — empêche « je saute et je vrille ».
+    """Both blades on the ground during the spin — prevents "jump and twist".
 
-    Variante de `grounded_reward` du swizzle, qui n'est pas réutilisable ici :
-    elle se pondère par cmd_x, qui vaut cos(2πφ) sur la commande de phase.
+    A variant of the swizzle's `grounded_reward`, which cannot be reused here: it
+    is weighted by cmd_x, which is cos(2πφ) with the phase command.
     """
     from mjlab.sensor import ContactSensor
 
@@ -6429,13 +6432,13 @@ def leg_antisymmetry(
     hold_end: float = SPIN_HOLD_END,
     brake_end: float = SPIN_BRAKE_END,
 ) -> torch.Tensor:
-    """Amorce le CISEAU des jambes (une avant / une arrière) pendant le spin.
+    """Prime the leg SCISSOR (one forward / one back) during the spin.
 
-    Le robot a des conventions de signe MIROIR gauche/droite : une pose
-    symétrique satisfait q_G + q_D ≈ 0 (cf. `leg_symmetry_reward`), donc le
-    ciseau satisfait q_G ≈ q_D. On retourne `gate(φ) · (−mean|q_G − q_D|)` — à
-    utiliser avec un poids POSITIF, décroissant par curriculum : l'amorce
-    s'efface pour laisser la policy affiner son propre geste.
+    The robot has MIRRORED left/right sign conventions: a symmetric pose
+    satisfies q_L + q_R ≈ 0 (cf. `leg_symmetry_reward`), so the scissor satisfies
+    q_L ≈ q_R. Returns `gate(φ) · (−mean|q_L − q_R|)` — use a POSITIVE weight,
+    decreasing by curriculum: the primer fades so the policy can refine its own
+    gesture.
     """
     asset: Entity = env.scene[asset_cfg.name]
     left, right = [], []
@@ -7193,7 +7196,7 @@ def reset_roulade_state(
 
     Standing bucket: upright (±standing_tilt_max pitch/roll noise), random yaw,
     HOME joints (left from reset_robot_joints), z in [standing_z_min, _max].
-    ``forward_vel_range`` is the élan hook: a per-env forward base velocity
+    ``forward_vel_range`` is the momentum hook: a per-env forward base velocity
     (body x, mapped to world through the spawn yaw) sampled uniformly — 0 for
     a standstill roll, widen it later to train rolls out of a walk.
 
@@ -7574,3 +7577,299 @@ def roulade_lateral_velocity_penalty(
     """Body-frame lateral (y) linear velocity² — keeps the roll straight."""
     asset: Entity = env.scene[asset_cfg.name]
     return torch.nan_to_num(asset.data.root_link_lin_vel_b[:, 1].pow(2), nan=0.0)
+
+
+# =============================================================================
+# BallApproach task — find the ball with the head camera, stand ready to kick
+# =============================================================================
+# The geometry lives in mjlab_microduck.ball_seek, shared with deployment.
+
+
+def _root_yaw(quat: torch.Tensor) -> torch.Tensor:
+    w, x, y, z = quat.unbind(-1)
+    return torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def _ball_kick_foot(env: ManagerBasedRlEnv) -> torch.Tensor:
+    """Per-env kicking foot (+1 left, -1 right), lazily allocated."""
+    if not hasattr(env, "_ball_kick_foot_sign"):
+        env._ball_kick_foot_sign = torch.ones(env.num_envs, device=env.device)
+    return env._ball_kick_foot_sign
+
+
+class BallApproachCommand(UniformVelocityCommand):
+    """A velocity TEACHER for the rewards, a simulated CAMERA for the actor.
+
+    ``command`` is the walking velocity that leads to the kick spot, computed
+    from the true ball position. Every locomotion reward of the velocity recipe
+    tracks it unchanged, and the critic sees it. The actor never does: it reads
+    ``actor_slots``, the ball as the head camera would report it — 15 fps, one
+    frame late, only inside the field of view, with angular errors that grow
+    into centimetres with distance.
+
+    The kick direction and the kicking foot are per-episode draws of the reset
+    event (``reset_ball_for_approach``), which runs before the commands reset.
+    """
+
+    def __init__(self, cfg, env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        n, device = self.num_envs, self.device
+        self.ball: Entity = env.scene[cfg.asset_name]
+        site_ids, _ = self.robot.find_sites(("head_camera",))
+        self._camera_site = site_ids[0]
+        joint_ids, _ = self.robot.find_joints(("head_pitch",))
+        self._head_pitch = joint_ids[0]
+        self.foot = torch.ones(n, device=device)
+        self.arrived = torch.zeros(n, dtype=torch.bool, device=device)
+        self.seen = torch.zeros(n, dtype=torch.bool, device=device)
+        self.spot_distance = torch.zeros(n, device=device)
+        self.heading_error_kick = torch.zeros(n, device=device)
+        self.gaze = torch.zeros(n, 4, device=device)
+        self.slots = torch.zeros(n, 3, device=device)
+        self._estimate = torch.zeros(n, 2, device=device)
+        self._age = torch.full((n,), 1.0e3, device=device)
+        self._pending = torch.zeros(n, 2, device=device)
+        self._pending_seen = torch.zeros(n, dtype=torch.bool, device=device)
+        self._next_frame = torch.zeros(n, device=device)
+        self._bias = torch.zeros(n, 3, device=device)  # pitch, yaw, heading
+        self._fresh = torch.ones(n, dtype=torch.bool, device=device)
+        for name in ("spot_distance", "ball_seen", "arrived"):
+            self.metrics[name] = torch.zeros(n, device=device)
+        for name in ("error_vel_xy", "error_vel_yaw"):
+            self.metrics.pop(name, None)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        n = len(env_ids)
+        if n == 0:
+            return
+        self.vel_command_b[env_ids] = 0.0
+        self.arrived[env_ids] = False
+        self.foot[env_ids] = _ball_kick_foot(self._env)[env_ids]
+        self._next_frame[env_ids] = torch.rand(n, device=self.device) / ball_seek.CAMERA_FPS
+        limits = torch.tensor(self.cfg.bias_rad, device=self.device)
+        self._bias[env_ids] = (torch.rand(n, 3, device=self.device) * 2.0 - 1.0) * limits
+        self._fresh[env_ids] = True
+
+    def _ball_in_yaw_frame(self) -> tuple[torch.Tensor, torch.Tensor]:
+        yaw = _root_yaw(self.robot.data.root_link_quat_w)
+        rel = self.ball.data.root_link_pos_w[:, :2] - self.robot.data.root_link_pos_w[:, :2]
+        return ball_seek.rotate(rel, -yaw), yaw
+
+    def _camera_frame(self, yaw: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """What one camera frame says: ball in the yaw frame, and whether it saw it."""
+        cam = self.robot.data.site_pos_w[:, self._camera_site]
+        rot = matrix_from_quat(self.robot.data.site_quat_w[:, self._camera_site])
+        ray = self.ball.data.root_link_pos_w - cam
+        ray_cam = torch.bmm(rot.transpose(1, 2), ray.unsqueeze(-1)).squeeze(-1)
+        seen = ball_seek.in_view(ray_cam)
+        seen &= torch.rand_like(self._age) >= self.cfg.dropout_prob
+
+        # The errors are angular: head encoders, IMU tilt and lens, not metres.
+        noise = self._bias[:, :2] + torch.randn(self.num_envs, 2, device=self.device) * self.cfg.noise_rad
+        flat = ray[:, :2].norm(dim=-1)
+        pitch = torch.atan2(-ray[:, 2], flat) + noise[:, 0]
+        azimuth = torch.atan2(ray[:, 1], ray[:, 0]) - yaw + noise[:, 1]
+        ray_yaw = torch.stack(
+            (torch.cos(pitch) * torch.cos(azimuth), torch.cos(pitch) * torch.sin(azimuth), -torch.sin(pitch)), dim=-1
+        )
+        origin = torch.zeros_like(cam)
+        origin[:, :2] = ball_seek.rotate(cam[:, :2] - self.robot.data.root_link_pos_w[:, :2], -yaw)
+        origin[:, 2] = cam[:, 2] - self._env.scene.terrain.env_origins[:, 2]
+        measured, usable = ball_seek.ray_to_ball(origin, ray_yaw)
+        return torch.nan_to_num(measured), seen & usable
+
+    def _update_command(self) -> None:
+        dt = self._env.step_dt
+        ball, yaw = self._ball_in_yaw_frame()
+        kick_dir = _ball_kick_dir(self._env)
+        heading = ball_seek.wrap(torch.atan2(kick_dir[:, 1], kick_dir[:, 0]) - yaw)
+
+        # Camera: publish the previous frame when a new one is taken.
+        self._next_frame -= dt
+        self._age += dt
+        measured, visible = self._camera_frame(yaw)
+        fresh = self._fresh.clone()
+        frame = (self._next_frame <= 0.0) | fresh
+        publish = frame & torch.where(fresh, visible, self._pending_seen)
+        value = torch.where(fresh.unsqueeze(-1), measured, self._pending)
+        self._estimate = torch.where(publish.unsqueeze(-1), value, self._estimate)
+        self._age = torch.where(publish, torch.zeros_like(self._age), self._age)
+        self._age = torch.where(fresh & ~visible, torch.full_like(self._age, ball_seek.BALL_HOLD_S), self._age)
+        self._pending = torch.where(frame.unsqueeze(-1), measured, self._pending)
+        self._pending_seen = torch.where(frame, visible, self._pending_seen)
+        self._next_frame = torch.where(
+            self._next_frame <= 0.0, self._next_frame + 1.0 / ball_seek.CAMERA_FPS, self._next_frame
+        )
+        self.seen = self._age < ball_seek.BALL_HOLD_S
+
+        # The teacher knows the truth, except that a lost ball must be searched
+        # for: the actor could not possibly walk to it.
+        head_pitch = (self.robot.data.joint_pos - self.robot.data.default_joint_pos)[:, self._head_pitch]
+        command, self.arrived = ball_seek.approach_velocity(
+            ball, heading, self.foot, self.seen, self.arrived, head_pitch
+        )
+        self.vel_command_b[:] = command
+        self.spot_distance = ball_seek.kick_spot(ball, heading, self.foot).norm(dim=-1)
+        self.heading_error_kick = heading
+
+        self.slots = ball_seek.actor_slots(self._estimate, heading + self._bias[:, 2], self.foot, self.seen)
+        target = ball_seek.gaze_target(self._estimate, self.seen, self._age - ball_seek.BALL_HOLD_S)
+        blend = min(1.0, dt / ball_seek.GAZE_TAU_S)
+        self.gaze = torch.where(fresh.unsqueeze(-1), target, self.gaze + blend * (target - self.gaze))
+        self._fresh[:] = False
+
+    def _update_metrics(self) -> None:
+        # Reset logs the mean over the finished envs: distance and arrival are
+        # read at the end of the episode, visibility as a fraction of it.
+        self.metrics["spot_distance"][:] = self.spot_distance
+        self.metrics["arrived"][:] = self.arrived.float()
+        self.metrics["ball_seen"] += self.seen.float() / self._env.max_episode_length
+
+
+@_dataclass(kw_only=True)
+class BallApproachCommandCfg(UniformVelocityCommandCfg):
+    asset_name: str = "ball"
+    # Per-episode calibration error (camera pitch, camera yaw, kick heading).
+    bias_rad: tuple[float, float, float] = (0.03, 0.03, 0.05)
+    # Per-frame noise on both viewing angles, and missed detections.
+    noise_rad: float = 0.01
+    dropout_prob: float = 0.05
+
+    def build(self, env: ManagerBasedRlEnv) -> "BallApproachCommand":
+        return BallApproachCommand(self, env)
+
+
+class BallGazeCommand(CommandTerm):
+    """Head command that keeps the ball in the image (see ball_seek.gaze_target).
+
+    Fills the head_pose slot, computed from the ESTIMATED ball exactly as the
+    robot would. Must be declared after the BallApproachCommand it reads.
+    """
+
+    def _update_metrics(self) -> None:
+        pass
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        pass
+
+    def _update_command(self) -> None:
+        pass
+
+    @property
+    def command(self) -> torch.Tensor:
+        return self._env.command_manager.get_term(self.cfg.approach_command).gaze
+
+
+@dataclass(kw_only=True)
+class BallGazeCommandCfg(CommandTermCfg):
+    approach_command: str = "twist"
+
+    def build(self, env: ManagerBasedRlEnv) -> "BallGazeCommand":
+        return BallGazeCommand(self, env)
+
+
+def ball_camera_slots(env: ManagerBasedRlEnv, command_name: str = "twist") -> torch.Tensor:
+    """ACTOR observation for the twist slots: the ball as the camera reports it."""
+    return env.command_manager.get_term(command_name).slots
+
+
+def ball_spot_state(env: ManagerBasedRlEnv, command_name: str = "twist") -> torch.Tensor:
+    """CRITIC-ONLY: the true counterpart of the actor's slots, plus the flags."""
+    term = env.command_manager.get_term(command_name)
+    return torch.stack(
+        (term.spot_distance, term.heading_error_kick, term.foot, term.seen.float(), term.arrived.float()), dim=-1
+    )
+
+
+def ball_spot_reward(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    distance_std: float = 0.04,
+    heading_std: float = 0.25,
+) -> torch.Tensor:
+    """[0, 1]: standing on the kick spot, facing the kick direction.
+
+    Velocity tracking alone is blind to the last centimetres (at a 0.3 m/s
+    tolerance a 5 cm/s command is noise), and those are what the kick needs.
+    """
+    term = env.command_manager.get_term(command_name)
+    return torch.exp(-((term.spot_distance / distance_std) ** 2) - (term.heading_error_kick / heading_std) ** 2)
+
+
+def ball_disturbed_cost(env: ManagerBasedRlEnv, asset_name: str = "ball", max_speed: float = 1.0) -> torch.Tensor:
+    """COST (>= 0, use a negative weight): the ball moves before the kick."""
+    vel = env.scene[asset_name].data.root_link_lin_vel_w[:, :2]
+    return torch.nan_to_num(vel.norm(dim=-1)).clamp(max=max_speed)
+
+
+def reset_ball_for_approach(
+    env: ManagerBasedRlEnv,
+    env_ids: torch.Tensor,
+    distance: tuple = (0.18, 0.50),
+    bearing: float = 0.3,
+    kick_heading: float = 0.3,
+    at_spot_prob: float = 0.25,
+    lost_prob: float = 0.0,
+    asset_name: str = "ball",
+):
+    """Drop the ball around the robot and draw the direction to kick it in.
+
+    Three buckets: ``at_spot_prob`` starts (almost) ready to kick, so standing
+    still there is practised from the first iteration; ``lost_prob`` puts the
+    ball anywhere around, to be searched for; the rest is in front, within
+    ``bearing``. Must run AFTER reset_base (events run in insertion order).
+    """
+    if env_ids is None or len(env_ids) == 0:
+        return
+    env_ids = env_ids.to(env.device)
+    n = len(env_ids)
+    robot: Entity = env.scene["robot"]
+    ball: Entity = env.scene[asset_name]
+
+    def uniform(lo: float, hi: float) -> torch.Tensor:
+        return torch.rand(n, device=env.device) * (hi - lo) + lo
+
+    root = env.sim.data.qpos[env_ids][:, robot.indexing.free_joint_q_adr]
+    yaw = _root_yaw(root[:, 3:7])
+    r, angle = uniform(*distance), uniform(-bearing, bearing)
+    heading = angle + uniform(-kick_heading, kick_heading)
+    bucket = torch.rand(n, device=env.device)
+    lost = bucket < lost_prob
+    angle = torch.where(lost, uniform(-math.pi, math.pi), angle)
+    heading = torch.where(lost, angle, heading)
+    offset = torch.stack((r * torch.cos(angle), r * torch.sin(angle)), dim=-1)
+
+    at_spot = (bucket >= lost_prob) & (bucket < lost_prob + at_spot_prob)
+    side = torch.where(torch.rand(n, device=env.device) < 0.5, -1.0, 1.0)
+    _ball_kick_foot(env)[env_ids] = side
+    near = torch.stack(
+        (ball_seek.KICK_BALL_X + uniform(-0.015, 0.03), side * ball_seek.KICK_BALL_ABS_Y + uniform(-0.02, 0.02)),
+        dim=-1,
+    )
+    offset = torch.where(at_spot.unsqueeze(-1), near, offset)
+    heading = torch.where(at_spot, uniform(-0.15, 0.15), heading)
+
+    pose = torch.zeros(n, 7, device=env.device)
+    pose[:, :2] = root[:, :2] + ball_seek.rotate(offset, yaw)
+    pose[:, 2] = env.scene.terrain.env_origins[env_ids, 2] + ball_seek.BALL_RADIUS
+    pose[:, 3] = 1.0
+    ball.write_root_link_pose_to_sim(pose, env_ids)
+    ball.write_root_link_velocity_to_sim(torch.zeros(n, 6, device=env.device), env_ids)
+
+    kick_dir = _ball_kick_dir(env)
+    kick_dir[env_ids, 0] = torch.cos(yaw + heading)
+    kick_dir[env_ids, 1] = torch.sin(yaw + heading)
+
+
+def ball_approach_curriculum(
+    env: ManagerBasedRlEnv, env_ids: torch.Tensor, event_name: str, stages: list[dict]
+) -> torch.Tensor:
+    """Widen where the ball may start: updates the reset event's params in place."""
+    del env_ids
+    current = stages[0]
+    for stage in stages:
+        if env.common_step_counter >= stage["step"]:
+            current = stage
+    params = env.event_manager.get_term_cfg(event_name).params
+    params.update({k: v for k, v in current.items() if k != "step"})
+    return torch.tensor(float(current["distance"][1]))

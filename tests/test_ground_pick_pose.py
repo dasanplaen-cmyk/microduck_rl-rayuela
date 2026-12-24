@@ -32,7 +32,7 @@ class _FakeAsset:
         self.data = _FakeData(joint_pos, default_pos)
 
     def find_joints(self, query):
-        # mjlab renvoie (ids, names) ; on ne gère que la requête [name]
+        # mjlab returns (ids, names); only the [name] query is handled
         (name,) = query
         return ([self._ids[name]], [name])
 
@@ -57,7 +57,7 @@ class _FakeEnv:
 
 NAMES = ["j0", "j1"]
 DOWN = {"j0": 1.0, "j1": -1.0}
-# HOME (STAND source) = 0 pour les deux joints
+# HOME (STAND source) = 0 for both joints
 HOME = torch.tensor([[0.0, 0.0]])
 
 
@@ -109,9 +109,9 @@ def test_phase_pose_track_affine_interpolation_nonzero_home():
 def test_ground_pick_cmd_cfg_has_randomize_phase_default_true():
     from mjlab_microduck.tasks.mdp import GroundPickPhaseCommandCfg
     from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
-    # construit une cfg minimale en copiant une cfg velocity par défaut
-    # NOTE: adapté de `asset_name` (brief) -> `entity_name` (API locale de
-    # UniformVelocityCommandCfg, qui n'a pas de champ `asset_name`).
+    # build a minimal cfg by copying a default velocity cfg
+    # NOTE: adapted from `asset_name` (brief) -> `entity_name` (local API of
+    # UniformVelocityCommandCfg, which has no `asset_name` field).
     base = UniformVelocityCommandCfg(
         entity_name="robot", resampling_time_range=(10.0, 10.0),
         ranges=UniformVelocityCommandCfg.Ranges(

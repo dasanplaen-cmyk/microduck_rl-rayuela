@@ -57,7 +57,7 @@ def test_cfg_builds_per_foot_with_speed_command(foot, sign):
 
 def test_speed_range_is_positive_and_spans_the_board():
     lo, hi = KICK_SPEED_RANGE
-    # Measured in escena_rayuela.xml: 0.3 m/s -> casilla 1, ~1.75 m/s -> cielo.
+    # Measured in hopscotch_scene.xml: 0.3 m/s -> square 1, ~1.75 m/s -> sky.
     assert 0.0 < lo <= 0.3 and hi >= 1.75
 
 

@@ -44,6 +44,10 @@ from .microduck_ground_pick_env_cfg import (
     make_microduck_ground_pick_env_cfg,
     MicroduckGroundPickRlCfg,
 )
+from .microduck_ball_approach_env_cfg import (
+    MicroduckBallApproachRlCfg,
+    make_microduck_ball_approach_env_cfg,
+)
 from .microduck_ball_kick_env_cfg import (
     make_microduck_ball_kick_env_cfg,
     MicroduckBallKickRlCfg,
@@ -191,8 +195,8 @@ register_mjlab_task(
 )
 
 # BallKickSpeed — same kick with a commanded ball exit speed (twist vx slot),
-# so the rayuela can reach every casilla. One task per foot: together they
-# cover all 10 casillas, neither does alone.
+# so the hopscotch game can reach every square. One task per foot: together they
+# cover all 10 squares, neither does alone.
 for _foot, _rl_cfg in (
     ("right", MicroduckBallKickSpeedRightRlCfg),
     ("left", MicroduckBallKickSpeedLeftRlCfg),
@@ -204,6 +208,16 @@ for _foot, _rl_cfg in (
         rl_cfg=_rl_cfg,
         runner_cls=MicroduckOnPolicyRunner,
     )
+
+# BallApproach — walk to the ball seen by the head camera and stop where the
+# BallKickSpeed policies expect it. One policy for both feet.
+register_mjlab_task(
+    task_id="Mjlab-BallApproach-Flat-MicroDuck",
+    env_cfg=make_microduck_ball_approach_env_cfg(),
+    play_env_cfg=make_microduck_ball_approach_env_cfg(play=True),
+    rl_cfg=MicroduckBallApproachRlCfg,
+    runner_cls=MicroduckOnPolicyRunner,
+)
 
 register_mjlab_task(
     task_id="Mjlab-GroundPick-Rough-MicroDuck",
@@ -247,7 +261,7 @@ register_mjlab_task(
     runner_cls=MicroduckOnPolicyRunner,
 )
 
-# Roller STANDUP — se relever sur rollers (policy dédiée, départ au sol).
+# Roller STANDUP — getting up on rollers (dedicated policy, starts on the ground).
 register_mjlab_task(
     task_id="Mjlab-RollerStandUp-Flat-MicroDuck",
     env_cfg=make_microduck_roller_standup_env_cfg(),
@@ -256,7 +270,7 @@ register_mjlab_task(
     runner_cls=MicroduckOnPolicyRunner,
 )
 
-# Spin task — rotation rapide sur place, sur rollers (slot ground-pick).
+# Spin task — fast on-the-spot rotation, on rollers (ground-pick slot).
 register_mjlab_task(
     task_id="Mjlab-Spin-Flat-MicroDuck",
     env_cfg=make_microduck_spin_env_cfg(),

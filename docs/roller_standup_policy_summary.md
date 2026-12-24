@@ -1,86 +1,85 @@
-# Policy `roller_standup` — se relever sur rollers
+# `roller_standup` policy — getting up on rollers
 
-**But** : le microduck (sur rollers) part du sol — à plat ventre ou à plat dos — et se remet **debout sur ses roues**, puis **tient** la station.
+**Goal**: the microduck (on rollers) starts on the ground — face down or on its back — gets **up onto its wheels**, then **holds** the stance.
 
-- **Tâche** : `Mjlab-RollerStandUp-Flat-MicroDuck`
-- **Fichier** : `src/mjlab_microduck/tasks/microduck_roller_standup_env_cfg.py`
-- **Base** : dérivée de l'env roller (`velocity_rollers`) → même robot, même physique/DR, **même observation 61D** (interchangeable au runtime, chargeable via `--new-cmd-obs`).
-- **Spec** : `docs/superpowers/specs/2026-08-04-roller-standup-design.md`
-- **Politique aveugle** : pas de scan de terrain ; proprioception + `projected_gravity`.
+- **Task**: `Mjlab-RollerStandUp-Flat-MicroDuck`
+- **File**: `src/mjlab_microduck/tasks/microduck_roller_standup_env_cfg.py`
+- **Base**: derived from the roller env (`velocity_rollers`) → same robot, same physics/DR, **same 61D observation** (interchangeable at runtime, loadable with `--new-cmd-obs`).
+- **Spec** (in French): `docs/superpowers/specs/2026-08-04-roller-standup-design.md`
+- **Blind policy**: no terrain scan; proprioception + `projected_gravity`.
 
-## Hauteurs (mesurées, pas devinées)
+## Heights (measured, not guessed)
 
-| pose | modèle pieds | modèle rollers |
+| pose | feet model | rollers model |
 |---|---|---|
-| debout | 0.1172 → `STAND_Z=0.115` sous charge | 0.1407 → **`ROLLER_STAND_Z=0.138`** |
-| à plat ventre (repos) | 0.075 | 0.075 |
-| à plat dos (repos) | 0.048 | 0.048 |
+| standing | 0.1172 → `STAND_Z=0.115` under load | 0.1407 → **`ROLLER_STAND_Z=0.138`** |
+| face down (resting) | 0.075 | 0.075 |
+| on the back (resting) | 0.048 | 0.048 |
 
-Les hauteurs de repos au sol sont identiques aux deux modèles : c'est la coque du tronc qui touche, pas les pieds.
+The resting heights on the ground are the same for both models: the trunk shell touches, not the feet.
 
-## ⚠️ Indices de joints — les roues sont INTERCALÉES
+## ⚠️ Joint indices — the wheels are INTERLEAVED
 
 ```
-0-4   jambe gauche      5-6   roues gauches
-7-10  cou / tête       11-15  jambe droite      16-17  roues droites
+0-4   left leg         5-6   left wheels
+7-10  neck / head     11-15  right leg      16-17  right wheels
 ```
-`_LEG_JOINTS = [0-4, 11-15]`. Les indices du `standup` (`[0-4, 9-13]`) valent pour le modèle **sans** roues et pointeraient sur des roues ici. Verrouillé par `tests/test_roller_standup_cfg.py::test_joint_indices_match_actual_roller_model`.
+`_LEG_JOINTS = [0-4, 11-15]`. The `standup` indices (`[0-4, 9-13]`) are for the model **without** wheels and would point at wheels here. Locked by `tests/test_roller_standup_cfg.py::test_joint_indices_match_actual_roller_model`.
 
-## Reset — départ au sol
+## Reset — start on the ground
 
-`set_random_ground_state` : ventre (`prone_z` 0.076–0.09, plancher relevé car le ventre ne décolle du sol qu'à 0.0752) / dos / **déjà debout** (`standing_z` 0.134–0.144), ± 10° de bruit en pitch/roll. Pas de bucket « assis ». Le bucket « debout » est nécessaire : sans lui la policy monte mais ne tient pas.
+`set_random_ground_state`: face down (`prone_z` 0.076–0.09, a raised floor because face down only clears the ground at 0.0752) / back / **already standing** (`standing_z` 0.134–0.144), ± 10° of pitch/roll noise. No "sitting" bucket. The "standing" bucket is needed: without it the policy gets up but does not hold.
 
-**Curriculum `ground_state_mix`** (easy → hard, le dos en dernier) :
+**`ground_state_mix` curriculum** (easy → hard, the back last):
 
-| iter | debout | ventre | dos |
+| iter | standing | face down | back |
 |---|---|---|---|
 | 0 | 0.50 | 0.50 | 0.00 |
 | 600 | 0.35 | 0.45 | 0.20 |
 | 1500 | 0.25 | 0.40 | 0.35 |
 | 2500 | 0.20 | 0.40 | 0.40 |
 
-## Récompenses
+## Rewards
 
-Dix termes repris du `standup` avec leurs poids déjà réglés : `pose_stand_legs` (+8), `pose_stand_l1` (+5), `height_stand` (+4, std 0.04), `height_stand_sharp` (+4, std 0.015), `height_stand_l1` (+30), `com_upward_velocity` (+3), `gentle_rise` (−0.02), `upright_linear` (+6), `upright_sharp` (+6), `standing_composite` (+15). Plus `joint_torque_rate_l2` (−2e-3), l'anti-jitter qui n'empêche pas le retournement.
+Ten terms taken from `standup`: `pose_stand_legs` (+8), `pose_stand_l1` (+5), `height_stand` (+4, std 0.04), `height_stand_sharp` (+4, std 0.015), `height_stand_l1` (+30), `com_upward_velocity` (+3), `gentle_rise` (+0.02, see the fix below), `upright_linear` (+6), `upright_sharp` (+6), `standing_composite` (+15). Plus `joint_torque_rate_l2` (−0.2), the anti-jitter term that does not prevent the flip-over.
 
-Régularisateurs hérités : `body_ang_vel` **−0.05** (bloqueur de mouvement, à garder LÉGER), `angular_momentum` −0.02, `action_rate_l2` (rampe −0.4 → −1.0, **pas** le −2.0 du roller), `neck_action_rate_l2` −0.5, `neck_joint_pos_l2` −0.5 (tête droite), `joint_torques_l2` −1e-3, `action_over_limit` −0.5, `self_collisions` −1.0.
+Inherited regularisers: `body_ang_vel` **−0.05** (motion-blocker, keep it LIGHT), `angular_momentum` −0.02, `action_rate_l2` (ramp −0.4 → −1.0, **not** the roller's −2.0), `neck_action_rate_l2` −0.5, `neck_joint_pos_l2` −0.5 (head straight), `joint_torques_l2` −1e-3, `action_over_limit` −0.5, `self_collisions` −1.0.
 
-Retirées : toutes les récompenses de patinage, plus `feet_flat` (les lames ne sont pas à plat pendant la montée) et `hip_roll_neutral` (se relever demande d'écarter les jambes).
+Removed: all the skating rewards, plus `feet_flat` (the blades are not flat during the rise) and `hip_roll_neutral` (getting up requires spreading the legs).
 
-## ⚠️ Le point dur : les roues roulent
+## ⚠️ The hard part: the wheels roll
 
-Aucune adhérence longitudinale pour pousser sur le sol. Le **curriculum de friction de roulement est INVERSÉ** (l'env roller la fait monter, ici elle descend) :
+There is no longitudinal grip to push against the ground. The **rolling friction curriculum is REVERSED** (the roller env raises it, here it goes down):
 
 | iter | frictionloss | |
 |---|---|---|
-| 0 | 0.05 | roues quasi bloquées → se relève comme avec des pieds |
+| 0 | 0.05 | wheels almost locked → gets up as with feet |
 | 1000 | 0.02 | |
 | 2000 | 0.008 | |
 | 3000 | 0.003 | |
-| 4000 | 0.0015 | la vraie valeur du roulement |
+| 4000 | 0.0015 | the real bearing value |
 
-**Surveiller `Episode_Reward/standing_composite` aux paliers.** S'il s'écroule, le geste « pieds adhérents » ne transfère pas aux roues libres → il faudra guider une technique de patineur (appui genou intermédiaire, un patin à la fois). C'est un résultat, pas un échec.
+**Watch `Episode_Reward/standing_composite` at each stage.** If it collapses, the "feet with grip" gesture does not transfer to free wheels → a skater's technique will have to be guided (intermediate knee support, one skate at a time). That is a result, not a failure.
 
-**Surveiller AUSSI la dérive horizontale du robot en play**, à chaque palier de friction. `standing_composite` ne voit ni `root_link_pos_w[:2]` ni la vitesse horizontale : une policy qui se relève en glissant loin de son point de départ collecte exactement le même score qu'une qui se relève et s'arrête. Tant que cette dérive n'a pas été mesurée visuellement, le résultat du curriculum de friction (la question même que cet env existe pour trancher) n'est pas fiable.
+**ALSO watch the robot's horizontal drift in play**, at each friction stage. `standing_composite` sees neither `root_link_pos_w[:2]` nor the horizontal speed: a policy that gets up while sliding far from its starting point collects exactly the same score as one that gets up and stops. Until that drift has been measured by eye, the outcome of the friction curriculum (the very question this env exists to settle) is not reliable.
 
-**Sim2real** : seuls les checkpoints d'après iter 4000 sont candidats au déploiement. Avant, la policy s'appuie sur une friction qui n'existe pas sur le vrai robot.
+**Sim2real**: only checkpoints after iter 4000 are candidates for deployment. Before that, the policy relies on friction that does not exist on the real robot.
 
-## Commande
+## Command
 
-Slot `twist` neutralisé : `lin_vel_x`/`lin_vel_y` ± 0.01, `ang_vel_z` **± 0.05** (5× plus large — même
-choix que le `standup`). Slots `head_pose` / `body_pose` **zero-paddés** (convention roller). Déploiement visé : en `--standing` face à la policy roller en `--walking`, avec la bascule automatique sur la magnitude de la commande (`infer_policy.py:262`, seuil 0.05) ; le slot twist y est laissé à zéro (`infer_policy.py:239`).
+`twist` slot neutralised: `lin_vel_x`/`lin_vel_y` ± 0.01, `ang_vel_z` **± 0.05** (5× wider — same choice as `standup`). `head_pose` / `body_pose` slots **zero-padded** (roller convention). Intended deployment: as `--standing` next to the roller policy as `--walking`, with the automatic switch on the command magnitude (`--switch-threshold` in `scripts/infer_policy.py`, 0.05 by default); the twist slot is left at zero there.
 
-**Réserve** : `infer_policy.py` est le script de sim/clavier local. Le runtime robot est le binaire Rust `microduck_runtime`, absent du repo — il n'est pas vérifié qu'il expose un équivalent `--standing`. Le doc de passation du crouch ne liste que `--model`, `--ground-pick`, `--fold-policy`. À confirmer.
+**Caveat**: `infer_policy.py` is the local sim/keyboard script. The robot's runtime is the Rust binary `microduck_runtime`, which is not in this repo — it has not been checked that it offers an equivalent of `--standing`. The crouch hand-over document only lists `--model`, `--ground-pick` and `--fold-policy`. To be confirmed.
 
-## Terminaisons
+## Terminations
 
-`fell_over` **supprimée** (le robot démarre tombé). `nan_state` héritée. `nan_policy="sanitize"` sur les obs actor/critic.
+`fell_over` **removed** (the robot starts fallen). `nan_state` inherited. `nan_policy="sanitize"` on the actor/critic obs.
 
-## Réseau / PPO
+## Network / PPO
 
-Actor et critic `(512, 256, 128)` elu, `obs_normalization=True`. PPO `lr=1e-3` adaptive, `desired_kl=0.01`, `gamma=0.99`, `lam=0.95`, `num_steps_per_env=24`, épisode 6 s, `max_iterations=15000`. **Symétrie OFF** (`SYMMETRY_CFG` est câblé pour le layout 51D).
+Actor and critic `(512, 256, 128)` elu, `obs_normalization=True`. PPO `lr=1e-3` adaptive, `desired_kl=0.01`, `gamma=0.99`, `lam=0.95`, `num_steps_per_env=24`, 6 s episodes, `max_iterations=15000`. **Symmetry OFF** (`SYMMETRY_CFG` is wired for the 51D layout).
 
-## Commandes
+## Commands
 
 ```bash
 uv run train Mjlab-RollerStandUp-Flat-MicroDuck --env.scene.num-envs 4096 --agent.max_iterations 15000
@@ -89,107 +88,103 @@ uv run scripts/export_latest.py      # alias md-export
 uv run --with pytest pytest tests/test_roller_standup_cfg.py -q
 ```
 
-### ⚠️ Voir les départs sur le dos au play
+### ⚠️ Seeing the starts on the back in play
 
-Un play ne montre **jamais** de départ sur le dos par défaut : l'env de play est
-reconstruit à neuf, donc `common_step_counter` repart à 0 et le curriculum applique son
-palier 0, où `face_up_prob = 0`. On ne voit que 50 % ventre / 50 % debout, quelle que soit
-la maturité du checkpoint chargé. Or le dos est le cas le plus dur, celui qu'on veut
-justement inspecter.
+By default play **never** shows a start on the back: the play env is rebuilt from scratch, so
+`common_step_counter` restarts at 0 and the curriculum applies its stage 0, where
+`face_up_prob = 0`. You only see 50 % face down / 50 % standing, however mature the loaded
+checkpoint is. Yet the back is the hardest case, precisely the one worth inspecting.
 
-`STANDUP_PLAY_FACE_UP` force le mélange (même motif que `SLOPE_PLAY_DIFFICULTY` dans
-`roller_slope`), **uniquement sur le chemin `play=True`** — l'entraînement et son
-curriculum easy → hard sont intouchés :
+`STANDUP_PLAY_FACE_UP` forces the mix (same pattern as `SLOPE_PLAY_DIFFICULTY` in
+`roller_slope`), **only on the `play=True` path** — training and its easy → hard curriculum
+are untouched:
 
 ```bash
-STANDUP_PLAY_FACE_UP=1.0 md-play    # 100 % de départs sur le dos
-STANDUP_PLAY_FACE_UP=0.4 md-play    # le mélange du dernier palier du curriculum
-STANDUP_PLAY_FACE_UP=none md-play   # défaut (palier 0, pas de dos)
+STANDUP_PLAY_FACE_UP=1.0 md-play    # 100 % of starts on the back
+STANDUP_PLAY_FACE_UP=0.4 md-play    # the mix of the last curriculum stage
+STANDUP_PLAY_FACE_UP=none md-play   # default (stage 0, no back)
 ```
 
-Le reste (`1 - face_up`) est réparti ventre:debout dans le rapport 2:1 du dernier palier,
-si bien que `0.4` reproduit exactement le mélange de fin d'entraînement (0.40 / 0.20 / 0.40).
+The remainder (`1 - face_up`) is split face down:standing with the 2:1 ratio of the last stage,
+so `0.4` reproduces exactly the end-of-training mix (0.40 / 0.20 / 0.40).
 
-## 🔧 Correction anti-violence (après premier test robot)
+## 🔧 Anti-violence fix (after the first robot test)
 
-**Symptômes** sur un checkpoint 4000+ : mouvements très brusques, la tête tape le sol,
-échec du relevé depuis le dos sur le robot. **Présents en simu aussi** → ce n'était donc
-ni du sim2real, ni un checkpoint trop jeune, mais la conception des récompenses.
+**Symptoms** on a 4000+ checkpoint: very abrupt motions, the head hits the ground, getting up
+from the back fails on the robot. **Present in sim too** → so it was neither sim2real nor a
+checkpoint that was too young, but the reward design.
 
-**Root cause : `gentle_rise` récompensait la violence.** `trunk_vertical_accel_penalty`
-renvoie déjà `-|a_z|` (`mdp.py:2171`) ; multiplié par le poids **−0.02** hérité du
-`standup`, ça faisait un double négatif, donc `+0.02·|a_z|` — **plus le tronc accélérait
-brutalement, plus la policy était payée**. Confirmé par le log : `Episode_Reward/gentle_rise
-= +0.0118` sur le run `vweolw91`, seul terme de pénalité loggé positif.
+**Root cause: `gentle_rise` rewarded violence.** `trunk_vertical_accel_penalty` (`mdp.py`)
+already returns `-|a_z|`; multiplied by the **−0.02** weight inherited from `standup`, it made a
+double negative, hence `+0.02·|a_z|` — **the more brutally the trunk accelerated, the more the
+policy was paid**. Confirmed by the log: `Episode_Reward/gentle_rise = +0.0118` on run
+`vweolw91`, the only penalty term logged positive.
 
-`mdp.py` mélange deux conventions de signe, et c'est le piège :
+`mdp.py` mixes two sign conventions, and that is the trap:
 
-| terme | la fonction renvoie | poids correct |
+| term | the function returns | correct weight |
 |---|---|---|
-| `height_stand_l1`, `pose_stand_l1`, `gentle_rise` | `-abs(...)`, déjà négatif | **positif** |
-| `joint_torques_l2`, `joint_torque_rate_l2`, `action_rate_l2`, `body_impact_cost` | magnitude positive | **négatif** |
+| `height_stand_l1`, `pose_stand_l1`, `gentle_rise` | `-abs(...)`, already negative | **positive** |
+| `joint_torques_l2`, `joint_torque_rate_l2`, `action_rate_l2`, `body_impact_cost` | positive magnitude | **negative** |
 
-Verrouillé par `test_already_negative_penalties_use_positive_weights`.
+Locked by `test_already_negative_penalties_use_positive_weights`.
 
-⚠️ **Le `standup` du marcheur a exactement le même bug** (même fonction, même poids −0.02).
-Ça explique la série de tentatives d'amortissement infructueuses documentées dans ses
-commentaires (« *violent / shaky / overshoot-tip-repeat on the real robot* ») : elles
-combattaient un terme qui poussait activement dans l'autre sens. **Non corrigé ici** — c'est
-un autre env, à trancher séparément.
+⚠️ **The walker's `standup` had exactly the same bug** (same function, same −0.02 weight). It
+explains the series of fruitless damping attempts documented in its comments ("*violent / shaky /
+overshoot-tip-repeat on the real robot*"): they fought a term that was actively pushing the other
+way. It has since been fixed there too (`gentle_rise` now has weight +0.005).
 
-**Problème structurel associé.** À convergence les récompenses de tâche totalisaient **≈ +41.6**
-saturées à 95–99 %, contre **≈ −1.2** pour tous les amortisseurs réunis — dont
-`joint_torque_rate_l2` à **−0.0002/pas** et `joint_torques_l2` à **−0.0001/pas**, soit rien.
-Rapport ~35:1 : aucune raison d'être doux.
+**Related structural problem.** At convergence the task rewards added up to **≈ +41.6**, 95–99 %
+saturated, against **≈ −1.2** for all the dampers together — including `joint_torque_rate_l2` at
+**−0.0002/step** and `joint_torques_l2` at **−0.0001/step**, i.e. nothing. A ~35:1 ratio: no
+reason to be gentle.
 
-**État actuel des corrections :**
+**Current state of the fixes:**
 
-| | avant | maintenant | pourquoi |
+| | before | now | why |
 |---|---|---|---|
-| `gentle_rise` | −0.02 (récompense) | **+0.02** (pénalité) | signe corrigé ; magnitude gardée PETITE exprès — `\|a_z\|` est forcément élevé pendant un retournement, un gros poids serait un bloqueur de mouvement |
-| `joint_torque_rate_l2` | −2e-3 | **−0.2** | le levier SÛR : pénalise la variation de couple, pas le mouvement |
-| `head_impact_penalty` | absent | **toujours absent** | essayé à −1.0, a gelé la policy — voir ci-dessous |
+| `gentle_rise` | −0.02 (reward) | **+0.02** (penalty) | sign fixed; magnitude kept SMALL on purpose — `\|a_z\|` is necessarily high during a flip-over, a large weight would be a motion-blocker |
+| `joint_torque_rate_l2` | −2e-3 | **−0.2** | the SAFE lever: penalises the variation of torque, not motion |
+| `head_impact_penalty` | absent | **still absent** | tried at −1.0, it froze the policy — see below |
 
-### ⚠️ La pénalité d'impact tête a gelé la policy — ne pas la remettre telle quelle
+### ⚠️ The head impact penalty froze the policy — do not put it back as it was
 
-Tentative avec les valeurs de `velstand` (`body_impact_cost`, sous-arbre `neck`, −1.0,
-seuil 2.0) : **la policy a convergé vers rester couchée, inerte.** Mesuré (run `d8rnko6p`) :
+Attempt with `velstand`'s values (`body_impact_cost`, `neck` subtree, −1.0, threshold 2.0): **the
+policy converged to staying down, inert.** Measured (run `d8rnko6p`):
 
-| terme | avant (violent) | avec head_impact (gelé) |
+| term | before (violent) | with head_impact (frozen) |
 |---|---|---|
 | `standing_composite` | +14.32 | **+3.26** |
 | `upright_sharp` | +5.76 | +1.06 |
-| `head_impact_penalty` | — | **−1.01** ← plus gros terme négatif |
-| `joint_torque_rate_l2` | −0.0002 | −0.255 (donc **pas** le coupable) |
+| `head_impact_penalty` | — | **−1.01** ← largest negative term |
+| `joint_torque_rate_l2` | −0.0002 | −0.255 (so **not** the culprit) |
 
-L'erreur de raisonnement : croire qu'une pénalité « ciblée » ne bride pas le mouvement.
-**Faux ici — pour se relever du dos, ce robot pivote sur sa tête et ses épaules.** La tête
-est le point d'appui du retournement, pas un dégât collatéral ; la pénaliser bloque le seul
-mécanisme disponible, et le dos était déjà le cas qui échouait.
+The mistake was to believe that a "targeted" penalty does not restrain the motion. **Wrong here —
+to get up from its back, this robot pivots on its head and shoulders.** The head is the fulcrum of
+the flip-over, not collateral damage; penalising it blocks the only mechanism available, and the
+back was already the failing case.
 
-**L'optimum paresseux qui rend ce gel possible** : `pose_stand_legs` restait à **+7.72 sur 8**
-alors que le robot était allongé — les jambes sont à HOME en position couchée, donc cette
-récompense est encaissée quasi gratuitement. C'est `height_stand_l1` (poids +30) qui doit
-rendre « rester au sol » net négatif ; il ne faut pas l'affaiblir.
+**The lazy optimum that makes this freeze possible**: `pose_stand_legs` stayed at **+7.72 out of 8**
+while the robot was lying down — the legs are at HOME in that position, so this reward is collected
+almost for free. `height_stand_l1` (weight +30) is what must make "stay on the ground" net negative;
+do not weaken it.
 
-**Hypothèse en cours de test** : taper la tête était un *symptôme* de la violence (le bug de
-signe payait la brutalité, et une montée brutale finit sur la tête), pas un défaut séparé.
-Si le slam revient maintenant que le signe est corrigé, la reprise doit être une pénalité
-**gatée en hauteur** (comme `upright_sharp` l'est), qui épargne la phase de retournement au sol.
+**Hypothesis being tested**: hitting the head was a *symptom* of the violence (the sign bug paid for
+brutality, and a brutal rise ends on the head), not a separate defect. If the slam comes back now
+that the sign is fixed, the next attempt must be a **height-gated** penalty (like `upright_sharp`),
+which spares the flip-over phase on the ground.
 
-**Leçon de méthode** : les trois corrections ont été appliquées d'un coup, donc le gel n'a pas
-pu être attribué avec certitude — seul le suspect le plus probable a pu être désigné. Une
-correction à la fois, à l'avenir.
+**Lesson on method**: the three fixes were applied at once, so the freeze could not be attributed
+with certainty — only the most likely suspect could be named. One fix at a time from now on.
 
-**Recalibrage si c'est encore violent** : `|Δτ|²` vaut ~0.1 à convergence, donc la
-contribution de `joint_torque_rate_l2` ≈ `0.1 × |poids|`. Monter **ce** terme, **pas**
-`body_ang_vel` (−0.05) ni `action_rate_l2` (rampe → −1.0) : ceux-là sont des bloqueurs de
-mouvement et le `standup` documente qu'à −0.15 et −1.2 respectivement, ils **gelaient** le
-relevé depuis le dos. Si au contraire le dos cesse de fonctionner, **baisser**
-`joint_torque_rate_l2` en premier.
+**Recalibrating if it is still violent**: `|Δτ|²` is ~0.1 at convergence, so the contribution of
+`joint_torque_rate_l2` ≈ `0.1 × |weight|`. Raise **that** term, **not** `body_ang_vel` (−0.05) nor
+`action_rate_l2` (ramp → −1.0): those are motion-blockers, and `standup` documents that at −0.15 and
+−1.2 respectively they **froze** getting up from the back. If on the contrary the back stops
+working, **lower** `joint_torque_rate_l2` first.
 
-## Hors périmètre
+## Out of scope
 
-Intégrer le relevé dans la policy de roulage (recette `velstand`) ; buckets de départ sur le côté ; variante rough ; pénalités d'impact tronc/tête.
+Merging the standup into the rolling policy (`velstand` recipe); on-the-side start buckets; rough variant; trunk/head impact penalties.
 
-Aucune récompense ne pénalise la vitesse horizontale du tronc (`root_link_lin_vel_w[:, :2]`) : « se relever en roulant loin » est un résultat non pénalisé et qui score à plein. Décision volontaire (pas un oubli) : une récompense d'immobilité qui ne serait pas gatée en hauteur pénaliserait aussi la translation que le relevé depuis le sol exige physiquement — le mode d'échec « bloqueur de mouvement » que le `standup` documente. Candidat si le problème se confirme : une immobilité gatée en hauteur (proche de `ROLLER_STAND_Z` seulement).
+No reward penalises the horizontal speed of the trunk (`root_link_lin_vel_w[:, :2]`): "getting up while rolling far away" is an unpenalised outcome that scores in full. This is a deliberate decision (not an oversight): a stillness reward that is not height-gated would also penalise the translation that getting up from the ground physically requires — the "motion-blocker" failure mode documented by `standup`. Candidate if the problem is confirmed: a height-gated stillness term (only near `ROLLER_STAND_Z`).

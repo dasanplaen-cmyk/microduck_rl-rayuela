@@ -3,41 +3,41 @@
 build_multi_duck_scene.py (v2)
 ================================
 
-Genera una escena MJCF con N copias del Microduck a partir de tu
-`scene.xml` real (el mismo que usa `scripts/infer_policy.py`). A
-diferencia de la v1, esta versión resuelve `<include>` con
-`mujoco.MjSpec` antes de duplicar, así que funciona directamente sobre
-scene.xml aunque este incluya robot_walk.xml / meshes / etc.
+Generates an MJCF scene with N copies of the Microduck from your real
+`scene.xml` (the same one `scripts/infer_policy.py` uses). Unlike v1, this
+version resolves `<include>` with `mujoco.MjSpec` before duplicating, so it
+works directly on scene.xml even though that file includes robot_walk.xml,
+meshes, etc.
 
-No depende de ningún keyframe: la pose inicial (de pie, joints en
-DEFAULT_POSE) la fija el controlador en runtime, igual que hace
-infer_policy.py para 1 robot (ver multi_duck_controller.py).
+It does not depend on any keyframe: the controller sets the initial pose
+(standing, joints at DEFAULT_POSE) at runtime, just like infer_policy.py does
+for a single robot (see multi_duck_controller.py).
 
-Uso
----
+Usage
+-----
     cd microduck_rl
-    python build_multi_duck_scene.py \
+    python scripts/build_multi_duck_scene.py \
         --scene src/mjlab_microduck/robot/microduck/scene.xml \
         --n 6 --layout line --spacing 0.5 \
         --out src/mjlab_microduck/robot/microduck/scene_line_6ducks.xml
 
-    python build_multi_duck_scene.py \
+    python scripts/build_multi_duck_scene.py \
         --scene src/mjlab_microduck/robot/microduck/scene.xml \
         --n 8 --layout race --cols 4 --spacing 0.5 \
         --out src/mjlab_microduck/robot/microduck/scene_race_8ducks.xml
 
-    # pista de atletismo: un pato por carril, línea de salida + meta a
-    # 6 m, piso terracota y carriles marcados en blanco
-    python build_multi_duck_scene.py \
+    # running track: one duck per lane, start line + finish line at 6 m,
+    # terracotta floor and white lane markings
+    python scripts/build_multi_duck_scene.py \
         --scene src/mjlab_microduck/robot/microduck/scene.xml \
         --n 6 --layout track --spacing 0.5 --track-length 6.0 \
         --out src/mjlab_microduck/robot/microduck/scene_track_6ducks.xml
 
-IMPORTANTE: escribe el --out DENTRO de la misma carpeta que scene.xml
-(src/mjlab_microduck/robot/microduck/). MjSpec.to_xml() conserva las
-rutas de los assets (mallas STL, etc.) tal como estaban en el XML
-original, normalmente relativas a esa carpeta — si guardas la escena
-generada en otro sitio, MuJoCo no encontrará los .stl.
+IMPORTANT: write --out INSIDE the folder that holds scene.xml
+(src/mjlab_microduck/robot/microduck/). MjSpec.to_xml() keeps the asset
+paths (STL meshes, etc.) as they were in the original XML, normally relative
+to that folder — save the generated scene elsewhere and MuJoCo will not find
+the .stl files.
 """
 
 import argparse
@@ -55,8 +55,8 @@ NEVER_RENAME = {"mesh", "material", "texture", "class", "childclass", "hfield"}
 
 
 def resolve_includes(scene_xml_path):
-    """Usa MjSpec para resolver <include>/<compiler meshdir=...> y devuelve
-    la raíz ElementTree del XML ya aplanado (un solo documento)."""
+    """Use MjSpec to resolve <include>/<compiler meshdir=...> and return the
+    ElementTree root of the flattened XML (a single document)."""
     spec = mujoco.MjSpec.from_file(scene_xml_path)
     flat_xml = spec.to_xml()
     return ET.fromstring(flat_xml)
@@ -92,7 +92,7 @@ def find_robot_root_bodies(worldbody):
 def make_placements(n, layout, spacing, cols, start_x):
     placements = []
     if layout in ("line", "track"):
-        # en "track" cada pato queda centrado en su propio carril
+        # in "track" every duck is centred in its own lane
         for i in range(n):
             dy = (i - (n - 1) / 2.0) * spacing
             placements.append((start_x, dy))
@@ -112,7 +112,7 @@ def make_placements(n, layout, spacing, cols, start_x):
 
 
 def build_stripe_line(x, y_half_width, n_stripes=12, z=0.001, width=0.04):
-    """Línea a rayas blanco/negro perpendicular a la pista (para la meta)."""
+    """Black/white checkered line across the track (the finish)."""
     geoms = []
     stripe_w = (2 * y_half_width) / n_stripes
     for i in range(n_stripes):
@@ -129,7 +129,7 @@ def build_stripe_line(x, y_half_width, n_stripes=12, z=0.001, width=0.04):
 
 
 def build_solid_line_across(x, y_half_width, z=0.001, width=0.04, rgba="1 1 1 1"):
-    """Línea blanca sólida perpendicular a la pista (para la salida)."""
+    """Solid white line across the track (the start)."""
     return [ET.Element("geom", {
         "type": "box",
         "size": f"{width/2:.4f} {y_half_width:.4f} {z}",
@@ -141,8 +141,8 @@ def build_solid_line_across(x, y_half_width, z=0.001, width=0.04, rgba="1 1 1 1"
 
 def build_lane_lines(x_from, x_to, n_lanes, lane_width, z=0.001, width=0.03,
                       rgba="1 1 1 1"):
-    """n_lanes+1 líneas blancas paralelas a la dirección de carrera (los
-    carriles de una pista de atletismo), de x_from a x_to."""
+    """n_lanes+1 white lines along the running direction (the lanes of a
+    running track), from x_from to x_to."""
     geoms = []
     x_center = (x_from + x_to) / 2.0
     length = abs(x_to - x_from)
@@ -165,15 +165,15 @@ def build_scene(scene_xml_path, n, layout, spacing, cols, start_x, out_path,
 
     worldbody = flat_root.find("worldbody")
     if worldbody is None:
-        raise ValueError("El XML resuelto no tiene <worldbody>.")
+        raise ValueError("The resolved XML has no <worldbody>.")
     root_bodies = find_robot_root_bodies(worldbody)
     if len(root_bodies) != 1:
         names = [b.get("name") for b in root_bodies]
         raise ValueError(
-            f"Se esperaba 1 body raíz de robot en <worldbody>, se "
-            f"encontraron {len(root_bodies)}: {names}. Si scene.xml trae "
-            f"más de un body de primer nivel (p.ej. una pelota), edita este "
-            f"script para elegir el correcto por nombre."
+            f"Expected 1 root robot body in <worldbody>, "
+            f"found {len(root_bodies)}: {names}. If scene.xml has "
+            f"more than one top-level body (e.g. a ball), edit this "
+            f"script to pick the right one by name."
         )
     template_body = root_bodies[0]
     local_names = collect_local_names(template_body)
@@ -186,8 +186,8 @@ def build_scene(scene_xml_path, n, layout, spacing, cols, start_x, out_path,
     default_el = flat_root.find("default")
     compiler_el = flat_root.find("compiler")
 
-    # Los nombres locales relevantes para renombrar también incluyen los
-    # definidos en actuator/sensor/tendon/equality (no solo el body tree).
+    # The local names to rename also include those defined in
+    # actuator/sensor/tendon/equality (not just the body tree).
     for section in (actuator_el, sensor_el, tendon_el, equality_el):
         if section is not None:
             local_names |= collect_local_names(section)
@@ -201,7 +201,7 @@ def build_scene(scene_xml_path, n, layout, spacing, cols, start_x, out_path,
         out_root.append(copy.deepcopy(default_el))
     if asset_el is not None:
         out_root.append(copy.deepcopy(asset_el))
-    # timestep/opciones físicas del original (si las hay)
+    # timestep/physics options of the original (if any)
     option_el = flat_root.find("option")
     if option_el is not None:
         out_root.append(copy.deepcopy(option_el))
@@ -241,8 +241,8 @@ def build_scene(scene_xml_path, n, layout, spacing, cols, start_x, out_path,
 
         body_copy = copy.deepcopy(template_body)
         prefix_names(body_copy, local_names, prefix)
-        # Colocamos x,y; conservamos la z/orientación original del body
-        # (la pose real de pie la fija el controlador en runtime).
+        # Set x,y; keep the body's original z/orientation (the controller
+        # sets the actual standing pose at runtime).
         orig_pos = body_copy.get("pos", "0 0 0").split()
         z = orig_pos[2] if len(orig_pos) == 3 else "0"
         body_copy.set("pos", f"{dx:.4f} {dy:.4f} {z}")
@@ -263,33 +263,33 @@ def build_scene(scene_xml_path, n, layout, spacing, cols, start_x, out_path,
 
     ET.indent(out_root, space="  ")
     ET.ElementTree(out_root).write(out_path, encoding="utf-8", xml_declaration=True)
-    print(f"Escena escrita en {out_path}  ({n} patos, layout={layout})")
+    print(f"Scene written to {out_path}  ({n} ducks, layout={layout})")
 
-    # sanity check: que MuJoCo la compile de verdad
+    # sanity check: make sure MuJoCo really compiles it
     try:
         test_model = mujoco.MjModel.from_xml_path(out_path)
-        print(f"  OK: compila en MuJoCo -> nq={test_model.nq} nu={test_model.nu} "
+        print(f"  OK: compiles in MuJoCo -> nq={test_model.nq} nu={test_model.nu} "
               f"nbody={test_model.nbody}")
     except Exception as e:
-        print(f"  [AVISO] la escena se escribió pero MuJoCo no la pudo cargar: {e}")
+        print(f"  [WARNING] the scene was written but MuJoCo could not load it: {e}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scene", required=True,
-                     help="tu scene.xml real (el mismo que usa infer_policy.py)")
+                     help="your real scene.xml (the same one infer_policy.py uses)")
     ap.add_argument("--n", type=int, required=True)
     ap.add_argument("--layout", choices=["line", "race", "track"], default="line",
-                     help="line: fila simple. race: parrilla por columnas. "
-                          "track: pista de atletismo con carriles, línea de "
-                          "salida y línea de meta (un pato por carril).")
+                     help="line: single row. race: grid with columns. "
+                          "track: running track with lanes, a start line and "
+                          "a finish line (one duck per lane).")
     ap.add_argument("--spacing", type=float, default=0.5,
-                     help="separación entre patos/carriles (m)")
-    ap.add_argument("--cols", type=int, default=4, help="columnas en layout=race")
+                     help="spacing between ducks/lanes (m)")
+    ap.add_argument("--cols", type=int, default=4, help="columns for layout=race")
     ap.add_argument("--start-x", type=float, default=0.0)
     ap.add_argument("--track-length", type=float, default=6.0,
-                     help="distancia entre salida y meta en layout=track (m)")
+                     help="distance from start to finish for layout=track (m)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     build_scene(args.scene, args.n, args.layout, args.spacing, args.cols,
