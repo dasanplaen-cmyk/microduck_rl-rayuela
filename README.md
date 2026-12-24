@@ -1,13 +1,32 @@
-# Microduck RL + Hopscotch (ROS 2 Humble)
+# Microduck RL + Hopscotch (ROS 2 Humble and Jazzy)
 
 This branch adds **Hopscotch**, a hopscotch game for the
 [Microduck](https://github.com/pollen-robotics/microduck) robot, as a ROS 2
-Humble application (Ubuntu 22.04) on top of the RL policies from
+application on top of the RL policies from
 [pollen-robotics/microduck_rl](https://github.com/pollen-robotics/microduck_rl).
-The same code also builds and runs on Ubuntu 24.04 with ROS 2 Jazzy: replace
-`humble` with `jazzy` in the commands below. The older
+You do not need the robot: everything runs in simulation.
+
+> **Only tested in simulation.** The latest changes (control panel, camera
+> recalibration, playground, ball approach) have not been tried on a real duck
+> or with a real camera.
+
+### Which ROS 2 version?
+
+One branch, `rayuela-ros2-humble`, serves both versions, despite its name:
+
+| ROS 2 | Ubuntu | Python of ROS | Status |
+|---|---|---|---|
+| **Jazzy** | 24.04 | 3.12 | Latest changes built and tested here |
+| **Humble** | 22.04 | 3.10 | Supported. The latest changes have not been run on it yet |
+| Others (Kilted, Rolling...) | - | - | Not tested |
+
+Not sure which one you have? `ls /opt/ros` prints it. The commands below use
+`$ROS_DISTRO`, which ROS sets when you source it, so they are the same for both.
+
+The older
 [rayuela-ros2-jazzy](https://github.com/dasanplaen-cmyk/microduck_rl-rayuela/tree/rayuela-ros2-jazzy)
-branch still has the previous (Spanish) package and topic names.
+branch does not have the latest changes and keeps the previous (Spanish)
+package and topic names. You do not need it to use Jazzy.
 
 ![The hopscotch board in its playground](docs/images/playground.jpg)
 
@@ -23,7 +42,7 @@ The reward-design rules and the workflow for creating new tasks are in
   - [Nodes](#nodes) · [Topics](#topics) · [Launch arguments](#launch-arguments) · [Policies](#policies) · [How it works](#how-it-works)
 - [Finding the ball with the head camera](#finding-the-ball-with-the-head-camera)
 - [Setup](#setup)
-  - [0. Requirements](#0-requirements) · [1. Clone](#1-clone) · [2. Project venv](#2-project-venv-terminal-a) · [3. ROS 2 Humble](#3-ros-2-humble-terminal-b) · [4. Build](#4-build-the-ros-2-workspace-terminal-b) · [5. Launch](#5-launch-the-game-terminal-b) · [6. Without ROS 2](#6-without-ros-2-terminal-a)
+  - [0. Requirements](#0-requirements) · [1. Clone](#1-clone) · [2. Project venv](#2-project-venv-terminal-a) · [3. ROS 2](#3-ros-2-terminal-b) · [4. Build](#4-build-the-ros-2-workspace-terminal-b) · [5. Launch](#5-launch-the-game-terminal-b) · [6. Without ROS 2](#6-without-ros-2-terminal-a)
 - [Troubleshooting](#troubleshooting)
 
 ## Hopscotch: a hopscotch game
@@ -148,9 +167,9 @@ the original repo) and save it under the same file name.
 
 ### How it works
 
-**Two Python interpreters.** `rclpy` is only available for Humble's system
-Python 3.10, while mujoco, onnxruntime and bam live in the project's Python
-3.12 venv. So `sim_worker.py` runs the simulation in the venv, and
+**Two Python interpreters.** `rclpy` belongs to ROS's system Python (3.10 on
+Humble, 3.12 on Jazzy), while mujoco, onnxruntime and bam live in the project's
+Python 3.12 venv. So `sim_worker.py` runs the simulation in the venv, and
 `bridge_node` republishes its pose and camera frames as ROS topics and sends
 `cmd_vel` and `behavior_cmd` back over a Unix socket. The wire format is in
 `sim_ipc.py`. That file and `kick_command.py` (the command grammar above)
@@ -272,11 +291,11 @@ terminal:
 | Terminal | Environment | Python | Contains | Used for |
 |---|---|---|---|---|
 | A | Project venv (`.venv/`, managed by `uv`) | 3.12 | mjlab, MuJoCo Warp, torch, rsl_rl, onnxruntime, BAM | Training, ONNX export, simulation with BAM actuators |
-| B | ROS 2 Humble (system Python) | 3.10 | rclpy, messages, colcon, OpenCV | The hopscotch nodes (vision, control, teleop, bridge) |
+| B | ROS 2 (system Python) | 3.10 on Humble, 3.12 on Jazzy | rclpy, messages, colcon, OpenCV | The hopscotch nodes (vision, control, teleop, bridge) |
 
-**Keep them apart.** Do not source ROS in terminal A: ROS's `PYTHONPATH`
-(Python 3.10 packages) leaks into the 3.12 venv. If your `~/.bashrc` runs
-`source /opt/ros/humble/setup.bash`, start terminal A with `unset PYTHONPATH`.
+**Keep them apart**, on Jazzy too. Do not source ROS in terminal A: ROS's
+packages leak into the venv through `PYTHONPATH`. If your `~/.bashrc` sources
+ROS (`source /opt/ros/...`), start terminal A with `unset PYTHONPATH`.
 Likewise, do not activate the venv in terminal B (VS Code may do it for you):
 `colcon build` then picks up the wrong Python.
 
@@ -301,6 +320,7 @@ inside the clone (step 4). Otherwise, export
 
 ```bash
 unset PYTHONPATH                                  # only if your ~/.bashrc sources ROS
+sudo apt install -y curl git
 curl -LsSf https://astral.sh/uv/install.sh | sh   # install uv
 exec $SHELL                                       # reload PATH so `uv` is found
 cd ~/microduck_rl-rayuela
@@ -318,21 +338,36 @@ uv run train Mjlab-BallKickSpeed-Right-Flat-MicroDuck \
     --env.scene.num-envs 64 --agent.max_iterations 5     # smoke test, needs a GPU
 ```
 
-### 3. ROS 2 Humble (terminal B)
+### 3. ROS 2 (terminal B)
 
-Install Humble by following the official guide:
-https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html
+If you do not have ROS 2 yet, follow the official guide for your Ubuntu:
 
-Then install the extra packages the game needs:
+- Ubuntu 22.04: [ROS 2 Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
+- Ubuntu 24.04: [ROS 2 Jazzy](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
+
+Then open a new terminal and source **the line of your version**:
 
 ```bash
-sudo apt install -y python3-colcon-common-extensions python3-numpy python3-opencv
+source /opt/ros/humble/setup.bash   # Ubuntu 22.04
+source /opt/ros/jazzy/setup.bash    # Ubuntu 24.04
+```
+
+`echo $ROS_DISTRO` should now print `humble` or `jazzy`. Do this in every new
+terminal that runs a `ros2` or `colcon` command. Install what the game needs:
+
+```bash
+sudo apt install -y python3-colcon-common-extensions python3-rosdep
+sudo rosdep init      # only the first time on this computer; it is fine if it says it already exists
+rosdep update
+cd ~/microduck_rl-rayuela/ros2_microduck
+rosdep install --from-paths src --ignore-src -y
 ```
 
 ### 4. Build the ROS 2 workspace (terminal B)
 
+In the same terminal, with ROS sourced:
+
 ```bash
-source /opt/ros/humble/setup.bash
 cd ~/microduck_rl-rayuela/ros2_microduck
 colcon build --symlink-install && source install/setup.bash
 ros2 interface show hopscotch_msgs/msg/TargetSquare   # checks the custom message
@@ -360,7 +395,8 @@ camera) and `vertical_view:=true` (board shown vertically, sky at the top).
 Run the keyboard teleop in a third terminal with ROS sourced:
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/humble/setup.bash   # Ubuntu 22.04
+source /opt/ros/jazzy/setup.bash    # Ubuntu 24.04
 source ~/microduck_rl-rayuela/ros2_microduck/install/setup.bash
 ros2 run hopscotch teleop_keyboard
 ```
@@ -398,8 +434,11 @@ uv run scripts/infer_policy.py --new-cmd-obs --walking policies-v1/alpha_walking
 | `ModuleNotFoundError: rclpy` inside `uv run` | Expected: rclpy is not in the venv | Run ROS commands in terminal B |
 | Odd import errors in `uv run` | ROS is sourced in that terminal | `unset PYTHONPATH`, or open a terminal without `source /opt/ros/...` |
 | `ModuleNotFoundError: No module named 'em'` during `colcon build` | The project venv is active in terminal B, so CMake uses its Python | `deactivate`, or open a fresh terminal |
-| `No module named 'lark'` when pytest starts | With ROS sourced, pytest loads ROS's pytest plugins (Python 3.10) | `pyproject.toml` already blocks them; if another plugin shows up, `unset PYTHONPATH` |
-| `A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x` in a ROS node | A NumPy 2 in `~/.local` (from some earlier `pip install --user`) shadows apt's NumPy 1, which `python3-opencv` was built against | In terminal B: `python3 -m pip install --user opencv-python` |
+| `No module named 'lark'` when pytest starts | With ROS sourced, pytest loads ROS's pytest plugins | `pyproject.toml` already blocks them; if another plugin shows up, `unset PYTHONPATH` |
+| `A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x` in a ROS node | A NumPy 2 in `~/.local` (from some earlier `pip install --user`) shadows apt's NumPy 1, which `python3-opencv` was built against | In terminal B: `PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --user opencv-python` (the variable is needed on Ubuntu 24.04 and ignored on 22.04) |
+| `ros2: command not found`, or `Package 'hopscotch' not found` | ROS, or the workspace, is not sourced in this terminal | `source /opt/ros/<humble or jazzy>/setup.bash`, then `source ~/microduck_rl-rayuela/ros2_microduck/install/setup.bash` |
+| Errors about missing files or modules after changing ROS version | `build/` and `install/` belong to the other version | Delete `ros2_microduck/build`, `install` and `log`, and build again |
+| The control panel does not open, or `Address already in use` | Another program uses port 8080 | Launch with `web_port:=8081` and open that port |
 | `IndexError` in `select_gpus()` when training on ARM | Torch without CUDA | See the aarch64 section of [AGENTS.md](AGENTS.md) |
 | `sim_worker.py` does not start | `<repo>/.venv` does not exist | Run `uv sync` (step 2) or pass `venv_python:=...` |
 | `Cannot find the microduck_rl checkout` | The ROS 2 workspace was built outside the clone | Build inside `ros2_microduck/` as in step 4, or `export MICRODUCK_RL_ROOT=/path/to/microduck_rl-rayuela` |
