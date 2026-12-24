@@ -17,7 +17,7 @@ One branch, `rayuela-ros2-humble`, serves both versions, despite its name:
 | ROS 2 | Ubuntu | Python of ROS | Status |
 |---|---|---|---|
 | **Jazzy** | 24.04 | 3.12 | Latest changes built and tested here |
-| **Humble** | 22.04 | 3.10 | Supported. The latest changes have not been run on it yet |
+| **Humble** | 22.04 | 3.10 | Latest changes built and tested, in a `ros:humble` container |
 | Others (Kilted, Rolling...) | - | - | Not tested |
 
 Not sure which one you have? `ls /opt/ros` prints it. The commands below use
@@ -302,7 +302,8 @@ Likewise, do not activate the venv in terminal B (VS Code may do it for you):
 ### 0. Requirements
 
 - Ubuntu 22.04 with ROS 2 Humble, or Ubuntu 24.04 with ROS 2 Jazzy.
-- An NVIDIA GPU, **only for training**. The game and `infer_policy.py` run on CPU.
+- An NVIDIA GPU, **only for training**. The policies of the game and `infer_policy.py` run on CPU.
+- Working graphics drivers (OpenGL) of any brand for the game, which draws the camera images. Without them (some virtual machines and containers) it still works, but about five times slower.
 - About 10 GB of free disk space.
 
 ### 1. Clone
@@ -438,6 +439,8 @@ uv run scripts/infer_policy.py --new-cmd-obs --walking policies-v1/alpha_walking
 | `A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x` in a ROS node | A NumPy 2 in `~/.local` (from some earlier `pip install --user`) shadows apt's NumPy 1, which `python3-opencv` was built against | In terminal B: `PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --user opencv-python` (the variable is needed on Ubuntu 24.04 and ignored on 22.04) |
 | `ros2: command not found`, or `Package 'hopscotch' not found` | ROS, or the workspace, is not sourced in this terminal | `source /opt/ros/<humble or jazzy>/setup.bash`, then `source ~/microduck_rl-rayuela/ros2_microduck/install/setup.bash` |
 | Errors about missing files or modules after changing ROS version | `build/` and `install/` belong to the other version | Delete `ros2_microduck/build`, `install` and `log`, and build again |
+| The duck moves in slow motion | No graphics acceleration: the camera images are drawn by the CPU | Install the drivers of your graphics card. In a container, give it the GPU (`--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all`) |
+| The simulation stops at start-up on a machine without a display | MuJoCo opens a window context by default | Put `MUJOCO_GL=egl` in front of `ros2 launch` |
 | The control panel does not open, or `Address already in use` | Another program uses port 8080 | Launch with `web_port:=8081` and open that port |
 | `IndexError` in `select_gpus()` when training on ARM | Torch without CUDA | See the aarch64 section of [AGENTS.md](AGENTS.md) |
 | `sim_worker.py` does not start | `<repo>/.venv` does not exist | Run `uv sync` (step 2) or pass `venv_python:=...` |
